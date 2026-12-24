@@ -1,0 +1,65 @@
+### Etape : Postprocessing (Préparation des données, Regridding & Analyses Climatologiques / Évaluation)
+
+1. Objectif de l'étape :
+L'objectif est d'assembler les prédictions journalières de tous les modèles (RF, XGBoost, Kriging, EM/E-OBS), de les conformer par regridding conservatif à la grille de référence (MSWEP), de filtrer les stations incomplètes (<80% de complétude mensuelle) et d'exécuter la suite complète des 11 analyses statistiques, climatologiques et extrêmes pour générer l'ensemble des figures du papier.
+
+2. Modifications et corrections apportées pour la reproduction :
+- **Intégration complète de XGBoost** : Suite à la finalisation de l'entraînement de XGBoost, son assemblage (`xg_final.nc`) et son regridding conservatif (`xg_final_on_mswep.nc`) ont été réactivés et exécutés avec succès.
+- **Harmonisation des noms de variables (NetCDF)** :
+  - Dans `regrid_to_mswep.py`, la variable pour E-OBS a été mise à jour de `interpolated_values` vers `precip`.
+  - Dans `annual_cycle.py`, mise à jour des clés de sélection d'E-OBS vers `precip` et définition explicite des coordonnées de stations (`station_coordinates`) avant l'échantillonnage DEM.
+  - Dans `qqplot.py`, mise à jour du dictionnaire d'accès pour EM (`"EM": "precip"`).
+  - Dans `taylor_diagram.py`, mise à jour de la variable d'E-OBS vers `precip` et nettoyage des octets nuls résiduels.
+- **Sécurisation du typage temporel (In-situ)** :
+  - Dans `interannual_coefficient_of_variation.py`, conversion explicite de la colonne Date avec `pd.to_datetime(df['Date'], errors='coerce')` pour éviter une exception `AttributeError` lors du filtrage temporel.
+
+3. Durées d'exécution et ressources :
+- **Environnement & Cluster** : Nœud de calcul SLURM avec 20 cœurs CPU, 64 Go de mémoire RAM, environnement Conda `gridded_dataset`.
+- **Assemblage (`assemble_training_outputs.py`)** : ~15 minutes (toutes méthodes incluses, dont la concaténation des 13 149 fichiers journaliers E-OBS et des 36 années de XGBoost et RFSI).
+- **Filtrage stations (`clean_station_months.py`)** : < 1 minute (2 573 mois-stations exclus, génération de `ABH_cleaned_no_bad_months.csv`).
+- **Regridding conservatif (`regrid_to_mswep.py`)** : ~3 à 4 heures via SLURM (`jobs/postprocessing.sh`) pour interpoler l'ensemble des séries temporelles 1979–2014 sur la grille MSWEP.
+- **Suite d'analyses (11 scripts - Job SLURM 8116226)** :
+  - *Durée totale de la suite* : ~39 minutes (11:06:41 -> 11:45:16 le 12/10/2026).
+  - *Détail par analyse* :
+    1. `average_daily_precip.py` : 76 s
+    2. `daily_precipitation_std.py` : 53 s
+    3. `interannual_coefficient_of_variation.py` : 53 s
+    4. `seasonal_mean_daily_precipitation.py` : 155 s (~2.6 min)
+    5. `cdd_climatology.py` : 57 s
+    6. `r95p_days_climatology.py` : 224 s (~3.7 min)
+    7. `annual_cycle.py` : 53 s
+    8. `qqplot.py` : 22 s
+    9. `seasonal_rmse_bias.py` : 1480 s (~24.6 min)
+    10. `taylor_diagram.py` : 28 s
+    11. `ensemble_mean_spread_relative_uncertainty.py` : 110 s (~1.8 min)
+
+4. Fichiers et figures générés :
+- **Données NetCDF assemblées & regriddées** :
+  - `data/generated/interpolation_output/{rf_final.nc, xg_final.nc, kriging.nc, eobs.nc}`
+  - `data/generated/regridded/{rf_final_on_mswep.nc, xg_final_on_mswep.nc, kriging_on_mswep.nc, eobs_on_mswep.nc, rr_ens_mean_0.1deg_reg_v31.0e_1979_2014_Morocco_on_mswep_mean_masked.nc}`
+- **NetCDF d'indices extrêmes & d'évaluation** :
+  - `outputs/netcdf/extreme_indices/cdd/` (indices CDD pour tous modèles)
+  - `outputs/netcdf/extreme_indices/r95p_days/` (indices R95p pour tous modèles)
+  - `outputs/netcdf/evaluation/seasonal_rmse_bias/` (champs saisonniers de biais et RMSE vs MSWEP)
+  - `outputs/netcdf/ensemble/precipitation_ensemble_statistics_1979_2014.nc`
+- **Tables CSV** :
+  - `outputs/tables/removed_months_summary.csv`
+  - `outputs/tables/station_daily_precipitation_std_1979_2014.csv`
+  - `outputs/tables/stations_climdex_CDD_1979_2014.csv`
+  - `outputs/tables/stations_R95p_days_1979_2014.csv`
+  - `outputs/tables/seasonal_bias_rmse_summary_vs_mswep.csv`
+- **Figures prêtes pour publication** :
+  - Climatologie moyenne journalière : `outputs/figures/climatology/average_daily_precipitation_1979_2014_all_datasets.png`
+  - Écart-type journalier : `outputs/figures/climatology/daily_precipitation_std_1979_2014_all_datasets.png`
+  - Coefficient de variation interannuel : `outputs/figures/climatology/interannual_cv_annual_mean_precipitation_1979_2014.png`
+  - Précipitations saisonnières : `outputs/figures/climatology/seasonal_means/seasonal_mean_{DJF,MAM,JJA,SON}_1979_2014.png`
+  - Climatologie CDD : `outputs/figures/extreme_indices/climdex_CDD_climatology_1979_2014_all_datasets.png`
+  - Climatologie R95p : `outputs/figures/extreme_indices/R95p_days_climatology_1979_2014_all_datasets.png`
+  - Cycle annuel par station : `outputs/figures/evaluation/annual_cycle_stations_1979_2014.png`
+  - QQ-Plot stations : `outputs/figures/evaluation/qqplot_stations_daily_aligned.png`
+  - Cartes saisonnières Biais & RMSE : `outputs/figures/evaluation/seasonal_rmse_bias/{bias,rmse}_maps_vs_mswep_{djf,mam,jja,son}_1979_2014.png`
+  - Diagramme de Taylor : `outputs/figures/evaluation/taylor_diagram_precipitation.png`
+  - Moyenne d'ensemble, spread & incertitude relative : `outputs/figures/ensemble/ensemble_mean_spread_relative_uncertainty_1979_2014.png`
+
+5. Statut final :
+**TERMINÉ AVEC SUCCÈS À 100%**. Tous les calculs, fichiers NetCDF et figures ont été validés sans aucune erreur.

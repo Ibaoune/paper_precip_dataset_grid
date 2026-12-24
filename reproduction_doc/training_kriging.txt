@@ -1,0 +1,35 @@
+### Etape : Modélisation / Training - Modèle Kriging
+
+1. Objectif de l'étape :
+L'objectif est d'exécuter la méthode d'interpolation spatiale par Krigeage (Kriging) sur la période d'étude afin de générer un produit de précipitation journalier.
+
+2. Fichiers et répertoires utilisés :
+- Dossiers sources : `scripts/training/`
+- Script bash de soumission SLURM : `scripts/training/kriging/run_kg.sh`
+- Script Python exécuté en interne : `scripts/training/kriging/kriging.py` (ou similaire)
+
+3. Commandes exécutées :
+```bash
+# Création explicite du dossier de logs pour SLURM
+mkdir -p outputs/logs/kriging
+
+# Soumission du travail à l'ordonnanceur de calcul
+sbatch scripts/training/kriging/run_kg.sh
+```
+
+4. Paramètres ou configurations importants :
+- Environnement : Le job charge l'environnement `gridded_dataset`.
+- Format de log : Les fichiers logs sont configurés pour s'écrire sous le format `kg_%j.out` selon la configuration du script `run_kg.sh`.
+
+5. Fichiers d'entrée (inputs) :
+- Le fichier nettoyé des stations : `data/intermediate/stations/ABH_cleaned.csv`
+- Les variables auxiliaires de géographie (ex. élévation) selon les besoins du krigeage.
+
+6. Fichiers de sortie attendus (outputs) :
+- Les logs de calcul : `outputs/logs/kriging/kg_*.out`
+- Les prédictions spatialisées dans `data/generated/interpolation_output/`
+
+7. Remarques et corrections pour la reproduction :
+- Comme pour E-OBS, le dossier `outputs/logs/kriging/` a été créé préalablement (via `mkdir -p`) pour assurer le bon fonctionnement de l'écriture des logs par SLURM.
+- **Statut de l'exécution** : Le processus a tourné jusqu'à la fin avec succès. Nous avons constaté dans les logs que le Krigeage bascule bien de manière robuste vers l'IDW (Inverse Distance Weighting) avec une puissance de 2.0 en cas de matrice mal conditionnée, confirmant la résilience de l'implémentation codée dans `kriging.py`. Le fichier final `kriging.nc` a bien été produit.
+- **Temps d'exécution total** : Moins de 10 heures sur le cluster pour le job monolithique. **Amélioration possible** : Ce script Kriging est monolithique (pas de job array SLURM). Le paralléliser par année (comme RF et XGBoost) diviserait son temps d'exécution par 36. Le modèle est désormais **TERMINÉ**.

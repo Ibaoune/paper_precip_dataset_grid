@@ -1,0 +1,33 @@
+### Etape : Modélisation / Training - Modèle Random Forest (RF)
+
+1. Objectif de l'étape :
+L'objectif est d'exécuter la méthode d'interpolation spatiale utilisant l'algorithme Random Forest (Spatial Interpolation - RFSI) pour générer le produit de précipitation journalier.
+
+2. Fichiers et répertoires utilisés :
+- Script bash de soumission SLURM : `scripts/training/rfsi/run_rfsi.sh`
+
+3. Commandes exécutées :
+```bash
+# Création explicite du dossier de logs pour SLURM
+mkdir -p outputs/logs/rfsi
+
+# Soumission du travail à l'ordonnanceur de calcul
+sbatch scripts/training/rfsi/run_rfsi.sh
+```
+
+4. Paramètres ou configurations importants :
+- Environnement : Le job charge l'environnement `gridded_dataset`.
+- Job Array SLURM : Comme pour les autres méthodes ML, l'entraînement est parallélisé via un tableau de jobs (`#SBATCH --array=...`).
+- Les logs sont configurés pour s'écrire sous le format `rfsi_%A_%a.out`.
+
+5. Fichiers d'entrée (inputs) :
+- Le fichier nettoyé des stations : `data/intermediate/stations/ABH_cleaned.csv`
+
+6. Fichiers de sortie attendus (outputs) :
+- Les logs de calcul : `outputs/logs/rfsi/`
+- Les prédictions générées dans `data/generated/interpolation_output/`
+
+7. Remarques et corrections pour la reproduction :
+- La création préalable du dossier de logs (`outputs/logs/rfsi/`) est nécessaire pour éviter que la soumission SLURM n'échoue silencieusement.
+- **Correction du temps alloué (TIME LIMIT)** : Lors du premier lancement, la limite de temps SLURM était fixée à 12 heures (`#SBATCH --time=12:00:00`), ce qui a provoqué l'arrêt forcé du calcul (le modèle s'est arrêté vers 91 % d'une année). La durée a été modifiée à 24 heures (`#SBATCH --time=24:00:00`) dans `run_rfsi.sh` pour permettre à l'algorithme (qui inclut le grid-search des hyperparamètres) de se terminer. Le job a été resoumis après cette correction.
+- **Temps d'exécution total** : La méthode a pris environ 15 à 18 heures pour traiter l'intégralité des 36 années grâce à la parallélisation par SLURM Array. **Amélioration possible** : Optimiser la grille de recherche (GridSearch) ou passer à `HalvingGridSearchCV` pour réduire ce temps d'exécution intensif. Le modèle est désormais **TERMINÉ**.

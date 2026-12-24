@@ -1,0 +1,39 @@
+### Etape : Modélisation / Training - Modèle XGBoost
+
+1. Objectif de l'étape :
+L'objectif est d'exécuter la méthode d'interpolation spatiale basée sur l'algorithme d'Extreme Gradient Boosting (XGBoost).
+
+2. Fichiers et répertoires utilisés :
+- Script bash de soumission SLURM : `scripts/training/xgboost/run_xg.sh`
+
+3. Commandes exécutées :
+```bash
+# Création explicite du dossier de logs pour SLURM
+mkdir -p outputs/logs/xgboost
+
+# Soumission du travail à l'ordonnanceur de calcul
+sbatch scripts/training/xgboost/run_xg.sh
+```
+
+4. Paramètres ou configurations importants :
+- Environnement : Le job utilise l'environnement `gridded_dataset`.
+- Job Array SLURM : Configuration en tableau de tâches pour calculer l'interpolation par périodes.
+- Fichiers de logs : Définis pour s'écrire sous `outputs/logs/xgboost/xg_%A_%a.out`.
+
+5. Fichiers d'entrée (inputs) :
+- Le fichier d'observations (stations) : `data/intermediate/stations/ABH_cleaned.csv`
+
+6. Fichiers de sortie attendus (outputs) :
+- Logs d'exécution : `outputs/logs/xgboost/`
+- Prédictions de précipitations journalières (dans `data/generated/interpolation_output/`)
+
+7. Remarques et corrections pour la reproduction :
+- De la même manière que pour les autres modèles, le dossier `outputs/logs/xgboost/` a été créé de manière explicite avant de faire appel à `sbatch` afin de garantir que SLURM trouve le chemin où écrire les sorties.
+- **Correction de script (Typo)** : Le script initial `run_xg.sh` contenait une coquille : la variable PYTHON_SCRIPT appelait `main1.py` au lieu de `main.py`, provoquant une erreur immédiate à l'exécution ("No such file or directory"). Le nom a été corrigé dans `run_xg.sh`.
+- **Correction du chemin d'accès aux données (Path)** : Le script `scripts/training/xgboost/main.py` plantait car il cherchait le fichier des stations dans `data/generated/stations/ABH_cleaned.csv`. Le chemin a été corrigé pour pointer vers le bon répertoire : `data/intermediate/stations/ABH_cleaned.csv`.
+- **Statut de l'exécution** : L'entraînement s'est terminé avec succès pour toutes les années. Les 36 fichiers annuels (`XG_1979.nc` à `XG_2014.nc`) ainsi que le fichier de validation croisée (`CV_all_results.csv`) ont été générés dans `data/intermediate/interpolation_output/xgb_yearly/`.
+- **Temps d'exécution total** : Environ 40 heures sur le cluster (environ 4 à 5 heures par année, étalées sur ~40 heures en raison de la limite SLURM de 4 tâches simultanées). Le modèle est désormais **TERMINÉ**.
+- **Améliorations possibles** :
+  1. Remplacer `GridSearchCV` exhaustif par `HalvingGridSearchCV` ou `RandomizedSearchCV` pour accélérer significativement l'exploration des hyperparamètres.
+  2. Exploiter l'accélération GPU (`tree_method='hist'`, `device='cuda'`) de XGBoost disponible sur le cluster.
+  3. Augmenter la limite de tâches simultanées du SLURM array si le quota de nœuds le permet.

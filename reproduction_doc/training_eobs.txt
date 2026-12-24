@@ -1,0 +1,40 @@
+### Etape : Modélisation / Training - Modèle E-OBS (GAM-TPS)
+
+1. Objectif de l'étape :
+L'objectif est d'exécuter la première des quatre méthodes d'interpolation spatiale pour estimer les précipitations journalières sur grille : la méthode inspirée de l'algorithme E-OBS (qui combine un Modèle Additif Généralisé avec un Thin Plate Spline).
+
+2. Fichiers et répertoires utilisés :
+- Dossiers sources copiés de la version d'origine : `scripts/training/` et `jobs/`
+- Script bash de soumission SLURM : `scripts/training/eobs/run_main.sh`
+- Script Python de modélisation (exécuté en interne) : `scripts/training/eobs/main.py`
+
+3. Commandes exécutées :
+```bash
+# Copie des scripts d'entraînement et des jobs depuis le projet du collègue
+cp -r ../paper_dataset_precip/scripts/training scripts/
+cp -r ../paper_dataset_precip/jobs ./
+
+# Création explicite du dossier de logs pour SLURM
+mkdir -p outputs/logs/eobs
+
+# Soumission du travail à l'ordonnanceur de calcul
+sbatch scripts/training/eobs/run_main.sh
+```
+*Le job a été soumis avec succès sous un ID (ex. 8066912).*
+
+4. Paramètres ou configurations importants :
+- Environnement : Le job charge automatiquement l'environnement `gridded_dataset` validé en première étape, grâce à la commande `conda run --no-capture-output -n gridded_dataset python ...` écrite dans le script `run_main.sh`.
+- Job Array SLURM : Le paramètre `#SBATCH --array=0-431%4` permet de calculer l'interpolation pour les 432 mois de la période 1979-2014, par groupes de 4 tâches parallèles.
+- Ressources : 8 CPU (threads) et 128 GB de mémoire alloués par tâche.
+
+5. Fichiers d'entrée (inputs) :
+- Le fichier des stations issu de l'étape de preprocessing : `data/intermediate/stations/ABH_cleaned.csv`
+
+6. Fichiers de sortie attendus (outputs) :
+- Les logs de calcul (stdout/stderr) se trouvent dans : `outputs/logs/eobs/gam_tps_%A_%a.out/err`
+- Les fichiers de prédictions spatialisées (format .nc / .csv selon l'implémentation interne) se situeront dans : `data/generated/interpolation_output/gam_tps_daily/`
+
+7. Remarques et corrections pour la reproduction :
+- **Action corrective sur les logs** : Pour que SLURM puisse écrire les fichiers de logs `.out` et `.err`, il faut que le répertoire cible (`outputs/logs/eobs/`) existe physiquement avant l'exécution. J'ai ajouté une commande `mkdir -p outputs/logs/eobs` avant la commande `sbatch`, une étape qui n'était pas précisée dans le README original mais vitale pour ne pas crasher les jobs à l'initialisation.
+- **Statut de l'exécution** : L'entraînement s'est terminé avec succès pour toutes les années. Les fichiers .nc journaliers ont bien été générés dans `data/generated/interpolation_output/gam_tps_daily/`.
+- **Temps d'exécution total** : L'ensemble des tableaux (arrays) s'est exécuté en quelques heures. **Amélioration possible** : Les 13 149 fichiers journaliers générés causent un goulot d'étranglement lors de l'assemblage (I/O intensif). Sauvegarder par blocs mensuels ou annuels dès la sortie de `main.py` serait plus optimisé. Le modèle est désormais **TERMINÉ**.

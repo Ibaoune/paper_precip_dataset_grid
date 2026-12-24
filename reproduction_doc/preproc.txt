@@ -1,0 +1,48 @@
+### Etape : Prétraitement (Preprocessing)
+
+1. Objectif de l'étape :
+Validation de la présence de l'ensemble des données d'entrée brutes requises, nettoyage des observations des stations (filtrage des données invalides ou aberrantes) et génération des cartes de la zone d'étude pour s'assurer que les jeux de données sont structurés et fiables avant l'étape de modélisation.
+
+2. Fichiers et répertoires utilisés :
+- Répertoire source des scripts copiés : `scripts/preprocessing/`
+- Répertoire source des données copiées : `data/raw/` et fichiers `README.md`
+- Scripts exécutés : 
+  - `check_project_inputs.py`
+  - `clean_explore_data.py`
+  - `study_area.py`
+
+3. Commandes exécutées :
+```bash
+# Préparation des dossiers d'accueil et copie
+mkdir -p scripts outputs/figures outputs/logs outputs/netcdf outputs/tables data/intermediate/stations data/intermediate/regridding_weights data/generated
+cp -r ../paper_dataset_precip/scripts/preprocessing scripts/
+cp ../paper_dataset_precip/data/README.md data/
+cp ../paper_dataset_precip/data/intermediate/README.md data/intermediate/
+cp -r ../paper_dataset_precip/data/raw data/
+
+# Exécution des scripts dans l'environnement d'analyse
+conda run -n gridded_dataset python scripts/preprocessing/check_project_inputs.py
+conda run -n gridded_dataset python scripts/preprocessing/clean_explore_data.py
+conda run -n gridded_dataset python scripts/preprocessing/study_area.py
+```
+
+4. Fichiers d'entrée (inputs) :
+- `data/raw/stations/ABH_stations_plusziz_and_abhbc.csv` (Stations brutes)
+- `data/raw/Foldes/station_folds3.csv`
+- `data/raw/elevation/elevation.tif`
+- `data/raw/boundaries/DA_12Region_Shapefiles/DA_REGIONS_12R.shp`
+- `data/raw/reference/mswep_1979_2020.nc`
+- `data/raw/reference/rr_ens_mean_0.1deg_reg_v31.0e_1979_2014_Morocco.nc`
+- `data/raw/boundaries/bv/*.shp` (fichiers shapefile des bassins versants)
+- Fichier optionnel : `data/raw/reference/era5_1979_2014.nc`
+
+5. Fichiers de sortie (outputs) et observations :
+- `data/intermediate/stations/ABH_cleaned.csv` : Données nettoyées (output principal qui sera utilisé par les étapes suivantes).
+- `outputs/tables/data_quality_summary.csv` : Résumé de l'opération de nettoyage.
+- `outputs/figures/Morocco_Stations_MissingDates.png` : Carte des stations avec la proportion de dates manquantes.
+- `outputs/figures/Morocco_Catchments_Stations_with_Zoom.png` : Figure illustrant les stations, l'élévation et les frontières climatiques.
+- Tous les scripts se sont terminés sans erreur. `check_project_inputs.py` a bien validé la présence des données de base.
+
+6. Remarques et corrections pour la reproduction :
+- Lors de l'exécution de `study_area.py`, un avertissement est soulevé par la librairie matplotlib : `UserWarning: This figure includes Axes that are not compatible with tight_layout, so results might be incorrect`. Cela n'affecte pas l'exactitude scientifique des données mais indique qu'une amélioration esthétique / de compatibilité avec les versions récentes de matplotlib pourrait être à considérer sur ce script ultérieurement.
+- La copie intégrale des données brutes de `data/raw/` (~3.8Go) s'est avérée être un choix robuste et rapide pour s'assurer que l'arborescence soit parfaitement alignée, avant même de lancer les scripts d'exploration.
