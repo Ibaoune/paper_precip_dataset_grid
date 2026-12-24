@@ -1,0 +1,17 @@
+Check,Count
+Initial rows,2402988
+Missing values - Date,0
+Missing values - Station,0
+Missing values - Precipitation,0
+Missing values - Longitude,0
+Missing values - Latitude,0
+Rows from excluded stations A-J,121100
+Invalid/missing dates,0
+Non-numeric precipitation values,0
+Rows with missing essential values,0
+Precipitation outside 0-500 mm/day,0
+Rows outside study period,0
+Duplicate Latitude-Longitude-Date observations,6006
+Final rows,2275882
+Total rows removed,127106
+Number of stations,217
