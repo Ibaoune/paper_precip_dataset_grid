@@ -1,0 +1,27 @@
+# Ignore raw, intermediate, and generated data (keep folder documentation only)
+data/*
+!data/README.md
+!data/raw/
+data/raw/*
+!data/raw/README.md
+!data/intermediate/
+data/intermediate/*
+!data/intermediate/README.md
+
+# Ignore NetCDF outputs and SLURM/runtime logs
+outputs/netcdf/
+outputs/logs/
+*.nc
+*.nc4
+*.tif
+*.out
+*.err
+*.log
+
+# Ignore temporary, cache, and OS files
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.Rhistory
+.RData
+.DS_Store
