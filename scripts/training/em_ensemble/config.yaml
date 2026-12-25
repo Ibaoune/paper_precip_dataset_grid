@@ -104,3 +104,9 @@ monthly_completeness:
   missing_pct_threshold: 20.0
   severe_missing_pct_threshold: 50.0
   low_obs_days_threshold: 10
+
+monthly_background:
+  # Règle de complétude minimale pour retenir un station-mois dans le fond TPS (100 % par défaut)
+  min_completeness_pct: 100.0
+  # Conserver les pseudo-stations ERA5 (A-J) dans le fond mensuel TPS
+  include_era5: true
