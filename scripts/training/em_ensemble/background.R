@@ -244,10 +244,26 @@ if (wt_left_endpoint && !wt_right_endpoint) {
 }
 
 gcv_grid_n <- if (!is.null(fit$gcv.grid)) nrow(fit$gcv.grid) else NULL
-gcv_grid_lambda_min <- if (!is.null(fit$gcv.grid)) safe_scalar_num(min(fit$gcv.grid[, "lambda"], na.rm = TRUE)) else NULL
-gcv_grid_lambda_max <- if (!is.null(fit$gcv.grid)) safe_scalar_num(max(fit$gcv.grid[, "lambda"], na.rm = TRUE)) else NULL
-gcv_grid_eff_df_min <- if (!is.null(fit$gcv.grid)) safe_scalar_num(min(fit$gcv.grid[, "eff.df"], na.rm = TRUE)) else NULL
-gcv_grid_eff_df_max <- if (!is.null(fit$gcv.grid)) safe_scalar_num(max(fit$gcv.grid[, "eff.df"], na.rm = TRUE)) else NULL
+gcv_grid_lambda_min <- if (!is.null(fit$gcv.grid) && "lambda" %in% colnames(fit$gcv.grid)) {
+  safe_scalar_num(min(fit$gcv.grid[, "lambda"], na.rm = TRUE))
+} else {
+  NULL
+}
+gcv_grid_lambda_max <- if (!is.null(fit$gcv.grid) && "lambda" %in% colnames(fit$gcv.grid)) {
+  safe_scalar_num(max(fit$gcv.grid[, "lambda"], na.rm = TRUE))
+} else {
+  NULL
+}
+gcv_grid_eff_df_min <- if (!is.null(fit$gcv.grid) && "trA" %in% colnames(fit$gcv.grid)) {
+  safe_scalar_num(min(fit$gcv.grid[, "trA"], na.rm = TRUE))
+} else {
+  NULL
+}
+gcv_grid_eff_df_max <- if (!is.null(fit$gcv.grid) && "trA" %in% colnames(fit$gcv.grid)) {
+  safe_scalar_num(max(fit$gcv.grid[, "trA"], na.rm = TRUE))
+} else {
+  NULL
+}
 
 diagnostics <- list(
   r_version = R.version.string,
