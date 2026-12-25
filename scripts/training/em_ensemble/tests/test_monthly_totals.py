@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 
 from scripts.training.em_ensemble.monthly_totals import (
+    build_monthly_totals_from_prepared,
     compute_monthly_totals,
     expected_days_in_month,
     format_monthly_report,
@@ -20,6 +21,7 @@ from scripts.training.em_ensemble.prepare_data import (
     DataIntegrityError,
     DuplicateDataError,
     load_config,
+    prepare_em_data,
 )
 
 
@@ -131,16 +133,31 @@ class TestMonthlyTotals(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             csv_path = _write_csv(Path(tmp), "jan_mix.csv", rows)
-            res = compute_monthly_totals(config=cfg, input_csv=csv_path, year=2014, month=1)
+            prepared = prepare_em_data(config=cfg, input_csv=csv_path, year=2014, month=1)
+            independent_daily_copy = prepared.data.copy(deep=True)
+            res = build_monthly_totals_from_prepared(prepared=prepared, config=cfg)
 
         # Validation station excluded everywhere
         self.assertNotIn("SYN_VAL_1", set(res.daily_data["Station"].unique()))
         self.assertNotIn("SYN_VAL_1", set(res.all_monthly["Station"].unique()))
 
-        # Daily chain strictly preserved (including the 27 days of SYN_INCOMP)
+        # Daily chain strictly preserved against independent pre-aggregation deep copy
         expected_daily_rows = 31 + 31 + 27 + 31
         self.assertEqual(len(res.daily_data), expected_daily_rows)
-        self.assertTrue(res.daily_data.equals(res.prepared.data))
+        pd.testing.assert_frame_equal(
+            res.daily_data,
+            independent_daily_copy,
+            check_exact=True,
+            check_dtype=True,
+            check_like=False,
+        )
+        pd.testing.assert_frame_equal(
+            prepared.data,
+            independent_daily_copy,
+            check_exact=True,
+            check_dtype=True,
+            check_like=False,
+        )
         self.assertEqual(int((res.daily_data["Station"] == "SYN_INCOMP").sum()), 27)
         self.assertTrue(res.summary["daily_chain_intact"])
 
@@ -207,6 +224,38 @@ class TestMonthlyTotals(unittest.TestCase):
                     month=1,
                     min_completeness_pct=0.0,
                 )
+
+    def test_daily_data_unchanged_against_independent_copy_across_thresholds(self) -> None:
+        cfg = _make_synthetic_config()
+        jan = pd.date_range("2014-01-01", "2014-01-31", freq="D")
+        rows = []
+        rows += _build_rows("SYN_FULL", 34.0, -6.0, jan, 1.5)
+        rows += _build_rows("SYN_PARTIAL_1", 32.5, -7.2, jan[:25], 2.0)
+        rows += _build_rows("SYN_PARTIAL_2", 30.2, -8.5, jan[:10], 0.5)
+        rows += _build_rows("A", 25.0, -13.0, jan, 0.1)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_path = _write_csv(Path(tmp), "daily_preservation.csv", rows)
+            baseline_daily = prepare_em_data(
+                config=cfg, input_csv=csv_path, year=2014, month=1
+            ).data.copy(deep=True)
+
+            # High-level entry point under strict 100% and relaxed 80% rules
+            res_100 = compute_monthly_totals(
+                config=cfg, input_csv=csv_path, year=2014, month=1, min_completeness_pct=100.0
+            )
+            res_80 = compute_monthly_totals(
+                config=cfg, input_csv=csv_path, year=2014, month=1, min_completeness_pct=80.0
+            )
+
+        self.assertEqual(len(res_100.incomplete_diagnostics), 2)
+        self.assertEqual(len(res_80.incomplete_diagnostics), 1)
+        pd.testing.assert_frame_equal(
+            res_100.daily_data, baseline_daily, check_exact=True, check_dtype=True
+        )
+        pd.testing.assert_frame_equal(
+            res_80.daily_data, baseline_daily, check_exact=True, check_dtype=True
+        )
 
     def test_duplicates_rejected_via_prepare_data(self) -> None:
         cfg = _make_synthetic_config()
