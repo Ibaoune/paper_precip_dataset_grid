@@ -31,7 +31,7 @@ import geopandas as gpd
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_pdf import PdfPages
-from matplotlib.colors import BoundaryNorm
+from matplotlib.colors import BoundaryNorm, ListedColormap
 from matplotlib.lines import Line2D
 from matplotlib.ticker import FuncFormatter
 import numpy as np
@@ -43,6 +43,10 @@ import xarray as xr
 
 try:
     from scripts.training.em_ensemble.background import resolve_monthly_output_dir
+    from scripts.training.em_ensemble.clipping_diagnostics import (
+        compute_regional_clipping_diagnostics,
+        save_regional_clipping_csv,
+    )
     from scripts.training.em_ensemble.prepare_data import (
         DEFAULT_CONFIG_PATH,
         PROJECT_ROOT,
@@ -50,6 +54,10 @@ try:
     )
 except ModuleNotFoundError:
     from background import resolve_monthly_output_dir  # type: ignore[no-redef]
+    from clipping_diagnostics import (  # type: ignore[no-redef]
+        compute_regional_clipping_diagnostics,
+        save_regional_clipping_csv,
+    )
     from prepare_data import (  # type: ignore[no-redef]
         DEFAULT_CONFIG_PATH,
         PROJECT_ROOT,
@@ -62,6 +70,11 @@ PRECIP_BOUNDS = np.array(
     [0.0, 5.0, 15.0, 30.0, 50.0, 75.0, 100.0, 125.0, 150.0, 175.0, 200.0, 250.0],
     dtype=float,
 )
+# Raw TPS bounds (mm/month) highlighting negative predictions distinctly below 0
+RAW_NEG_BOUNDS = np.array([-30.0, -20.0, -10.0, -5.0, 0.0], dtype=float)
+RAW_PRECIP_BOUNDS = np.concatenate([RAW_NEG_BOUNDS[:-1], PRECIP_BOUNDS])
+# Clipping adjustment bounds: nonneg - raw (mm/month, >= 0)
+CLIPPING_BOUNDS = np.array([0.0, 2.0, 5.0, 10.0, 15.0, 20.0, 25.0], dtype=float)
 # Zero-centered symmetric diverging residual bounds (mm/month) for F05
 RESIDUAL_BOUNDS = np.array(
     [-75.0, -50.0, -30.0, -15.0, -5.0, 5.0, 15.0, 30.0, 50.0, 75.0],
@@ -315,6 +328,27 @@ def _build_residual_cmap_norm() -> tuple[mpl.colors.Colormap, BoundaryNorm]:
     cmap.set_under("#4d0000")
     cmap.set_over("#053061")
     norm = BoundaryNorm(RESIDUAL_BOUNDS, ncolors=cmap.N, extend="both")
+    return cmap, norm
+
+
+def _build_raw_precip_cmap_norm() -> tuple[ListedColormap, BoundaryNorm]:
+    """Composite discrete colormap: rose/magenta for < 0 mm, identical YlGnBu for >= 0 mm."""
+    neg_colors = ["#8c1d40", "#c51b7d", "#de77ae", "#f1b6da"]
+    base_pos = mpl.colormaps["YlGnBu"]
+    n_pos_bins = len(PRECIP_BOUNDS) - 1
+    pos_colors = [base_pos(i / max(n_pos_bins - 1, 1)) for i in range(n_pos_bins)]
+    cmap = ListedColormap(neg_colors + pos_colors)
+    cmap.set_under("#49006a")
+    cmap.set_over("#081d58")
+    norm = BoundaryNorm(RAW_PRECIP_BOUNDS, ncolors=cmap.N, extend="neither")
+    return cmap, norm
+
+
+def _build_clipping_cmap_norm() -> tuple[mpl.colors.Colormap, BoundaryNorm]:
+    """Sequential warm colormap for positive clipping adjustment (nonneg - raw)."""
+    cmap = mpl.colormaps["YlOrRd"].copy()
+    cmap.set_over("#67000d")
+    norm = BoundaryNorm(CLIPPING_BOUNDS, ncolors=cmap.N, extend="max")
     return cmap, norm
 
 
@@ -675,6 +709,125 @@ def _make_f05_residuals_map(
     return fig
 
 
+def _make_f06_negative_and_clipping_map(
+    lats: np.ndarray,
+    lons: np.ndarray,
+    field_raw_masked: np.ndarray,
+    field_nonneg_masked: np.ndarray,
+    regions: gpd.GeoDataFrame,
+    national: gpd.GeoDataFrame,
+    period_label: str,
+) -> plt.Figure:
+    """F06: Three-panel diagnostic of raw negative TPS values and zero clipping."""
+    raw_cmap, raw_norm = _build_raw_precip_cmap_norm()
+    pos_cmap, pos_norm = _build_shared_precip_cmap_norm()
+    clip_cmap, clip_norm = _build_clipping_cmap_norm()
+
+    lon_edges = _centers_to_edges(lons)
+    lat_edges = _centers_to_edges(lats)
+    clip_adj = field_nonneg_masked - field_raw_masked
+    clip_adj_positive = np.where(clip_adj > 0.0, clip_adj, np.nan)
+
+    fig, axes = plt.subplots(1, 3, figsize=(15.6, 6.2), constrained_layout=True)
+
+    # (a) Raw TPS monthly background (negative values highlighted in magenta + 0 contour)
+    ax_raw = axes[0]
+    _style_morocco_map_axis(ax_raw, regions, national, fill_land=True, show_ylabel=True)
+    mesh_raw = ax_raw.pcolormesh(
+        lon_edges,
+        lat_edges,
+        field_raw_masked,
+        cmap=raw_cmap,
+        norm=raw_norm,
+        shading="flat",
+        zorder=2,
+    )
+    if np.nanmin(field_raw_masked) < 0.0 < np.nanmax(field_raw_masked):
+        lon2d, lat2d = np.meshgrid(lons, lats)
+        ax_raw.contour(
+            lon2d,
+            lat2d,
+            field_raw_masked,
+            levels=[0.0],
+            colors="#880e4f",
+            linewidths=0.85,
+            linestyles="-",
+            zorder=3.5,
+        )
+    ax_raw.set_title("(a) Raw TPS monthly background", fontsize=10.5, pad=6)
+    cbar_raw = fig.colorbar(
+        mesh_raw,
+        ax=ax_raw,
+        orientation="horizontal",
+        extend="both",
+        ticks=[-30, -10, 0, 30, 75, 125, 175, 250],
+        pad=0.055,
+        fraction=0.045,
+        aspect=26,
+    )
+    cbar_raw.set_label("Raw TPS (mm/month; magenta < 0)", fontsize=9.0)
+    cbar_raw.ax.tick_params(labelsize=8.2)
+
+    # (b) Non-negative TPS monthly background
+    ax_nn = axes[1]
+    _style_morocco_map_axis(ax_nn, regions, national, fill_land=True, show_ylabel=False)
+    mesh_nn = ax_nn.pcolormesh(
+        lon_edges,
+        lat_edges,
+        field_nonneg_masked,
+        cmap=pos_cmap,
+        norm=pos_norm,
+        shading="flat",
+        zorder=2,
+    )
+    ax_nn.set_title("(b) Non-negative TPS monthly background", fontsize=10.5, pad=6)
+    cbar_nn = fig.colorbar(
+        mesh_nn,
+        ax=ax_nn,
+        orientation="horizontal",
+        extend="max",
+        ticks=[0, 15, 50, 100, 150, 200, 250],
+        pad=0.055,
+        fraction=0.045,
+        aspect=26,
+    )
+    cbar_nn.set_label("Non-negative TPS (mm/month)", fontsize=9.0)
+    cbar_nn.ax.tick_params(labelsize=8.2)
+
+    # (c) Adjustment from negative-value clipping (nonneg - raw)
+    ax_clip = axes[2]
+    _style_morocco_map_axis(ax_clip, regions, national, fill_land=True, show_ylabel=False)
+    mesh_clip = ax_clip.pcolormesh(
+        lon_edges,
+        lat_edges,
+        clip_adj_positive,
+        cmap=clip_cmap,
+        norm=clip_norm,
+        shading="flat",
+        zorder=2,
+    )
+    ax_clip.set_title("(c) Adjustment from negative-value clipping", fontsize=10.5, pad=6)
+    cbar_clip = fig.colorbar(
+        mesh_clip,
+        ax=ax_clip,
+        orientation="horizontal",
+        extend="max",
+        ticks=CLIPPING_BOUNDS,
+        pad=0.055,
+        fraction=0.045,
+        aspect=26,
+    )
+    cbar_clip.set_label("Clipping Adjustment: nonneg − raw (mm/month)", fontsize=9.0)
+    cbar_clip.ax.tick_params(labelsize=8.2)
+
+    fig.suptitle(
+        f"Negative Monthly TPS Predictions and Clipping Adjustment ({period_label})",
+        fontsize=12.0,
+        fontweight="bold",
+    )
+    return fig
+
+
 def generate_monthly_tps_figures(
     config: dict[str, Any] | None = None,
     config_path: str | Path = DEFAULT_CONFIG_PATH,
@@ -730,6 +883,7 @@ def generate_monthly_tps_figures(
     with xr.open_dataset(nc_path) as ds:
         lats = np.asarray(ds["lat"].values, dtype=np.float64)
         lons = np.asarray(ds["lon"].values, dtype=np.float64)
+        raw_2d = np.asarray(ds["precip_background_raw"].values, dtype=np.float64)
         nonneg_2d = np.asarray(ds["precip_background_nonneg"].values, dtype=np.float64)
 
     station_df = pd.read_csv(stations_path, dtype={"Station": str})
@@ -739,7 +893,21 @@ def generate_monthly_tps_figures(
         summary_stats = json.load(fh)
 
     morocco_mask = compute_morocco_mask(lats, lons, union_poly)
+    field_raw_masked = np.where(morocco_mask, raw_2d, np.nan)
     field_nonneg_masked = np.where(morocco_mask, nonneg_2d, np.nan)
+
+    # Quantify negative predictions and clipping per administrative region (outside Git)
+    clipping_df = compute_regional_clipping_diagnostics(
+        lats=lats,
+        lons=lons,
+        raw_2d=raw_2d,
+        nonneg_2d=nonneg_2d,
+        regions_gdf=regions,
+    )
+    clipping_csv_path = save_regional_clipping_csv(
+        clipping_df,
+        bg_dir / f"clipping_by_region_{tag}.csv",
+    )
 
     figures_spec: list[tuple[str, str, plt.Figure]] = [
         (
@@ -797,9 +965,22 @@ def generate_monthly_tps_figures(
             f"F05_spatial_distribution_tps_residuals_{tag}.png",
             _make_f05_residuals_map(fit_df, regions, national, period_label),
         ),
+        (
+            "F06",
+            f"F06_negative_tps_and_clipping_diagnostics_{tag}.png",
+            _make_f06_negative_and_clipping_map(
+                lats,
+                lons,
+                field_raw_masked,
+                field_nonneg_masked,
+                regions,
+                national,
+                period_label,
+            ),
+        ),
     ]
 
-    output_paths: dict[str, Path] = {}
+    output_paths: dict[str, Path] = {"clipping_csv": clipping_csv_path}
     pdf_path = fig_dir / f"EM_ENS_V1_monthly_tps_diagnostics_{tag}.pdf"
 
     with PdfPages(pdf_path) as pdf:
