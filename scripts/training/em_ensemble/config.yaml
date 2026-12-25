@@ -1,0 +1,106 @@
+# ==============================================================================
+# EM-ENS-V1 — Configuration de la chaîne ensembliste E-OBS / Cornes et al. (2018)
+# ==============================================================================
+# Version initiale SANS altitude (use_elevation: false).
+# Les chemins d'entrée restent entièrement configurables ici ou via CLI
+# (--input-csv / --dataset) afin de ne jamais mélanger les jeux de données.
+
+version: "EM-ENS-V1"
+description: "Préparation des données et configuration de base pour EM ensembliste (Cornes et al., 2018) sans altitude."
+
+features:
+  use_elevation: false
+
+inputs:
+  # Profil par défaut (modifiable via --dataset ou remplacé par --input-csv)
+  default_dataset: "local_cleaned"
+  # Variable d'environnement optionnelle pour pointer vers un répertoire externe corrigé
+  # (aucun chemin absolu HPC/personnel n'est codé en dur dans le dépôt)
+  external_root_env: "EM_TEAM_DATA_ROOT"
+  # Les chemins relatifs sont résolus depuis la racine du projet (paper_dataset_precip/)
+  datasets:
+    local_cleaned: "data/intermediate/stations/ABH_cleaned.csv"
+    local_raw: "data/raw/stations/ABH_stations_plusziz_and_abhbc.csv"
+    team_cleaned: "${EM_TEAM_DATA_ROOT}/data/intermediate/stations/ABH_cleaned.csv"
+    team_raw: "${EM_TEAM_DATA_ROOT}/data/raw/stations/ABH_stations_plusziz_and_abhbc.csv"
+
+pilot:
+  year: 2014
+  month: 1
+  highlight_dates:
+    - "2014-01-12"
+    - "2014-01-17"
+    - "2014-01-18"
+    - "2014-01-27"
+
+columns:
+  date: "Date"
+  station: "Station"
+  precipitation: "Precipitation"
+  latitude: "Latitude"
+  longitude: "Longitude"
+
+period:
+  start_date: "1979-01-01"
+  end_date: "2014-12-31"
+
+# Grille EM native (0.1° régulier, identique à la chaîne historique eobs/)
+grid:
+  lat_min: 21.0
+  lat_max: 37.0
+  lon_min: -17.0
+  lon_max: 0.0
+  resolution: 0.1
+
+stations:
+  # Pseudo-stations ERA5 auxiliaires dans le Sud (conservées si présentes)
+  era5_pseudo_stations:
+    - "A"
+    - "B"
+    - "C"
+    - "D"
+    - "E"
+    - "F"
+    - "G"
+    - "H"
+    - "I"
+    - "J"
+  keep_era5_if_present: true
+
+  # Les 10 stations réservées à la validation indépendante (identiques à scripts/training/eobs/main.py)
+  exclude_validation_stations: true
+  validation_stations:
+    - "LARRACHE DPE"
+    - "AFGHAL"
+    - "OUJDA HAMRI"
+    - "BOUARFA"
+    - "SIDI MOKHEFI"
+    - "TAGHZOUTE"
+    - "NOUASSER"
+    - "MARRAKECH1"
+    - "AGADIR-MASSIRA"
+    - "GUELMIM"
+
+quality_checks:
+  # Contrôles physiques et géographiques (sans altitude)
+  min_precip_mm: 0.0
+  max_precip_mm: 500.0
+  wet_threshold_mm: 0.0
+  lat_min_valid: 20.0
+  lat_max_valid: 38.0
+  lon_min_valid: -18.0
+  lon_max_valid: 1.0
+  coord_round_decimals: 7
+
+  # Politique stricte : aucune résolution silencieuse de doublons ou conflits de coordonnées
+  refuse_silent_duplicate_resolution: true
+  fail_on_station_date_duplicates: true
+  fail_on_coord_date_duplicates: true
+  fail_on_multi_coord_stations: true
+  fail_on_shared_coord_stations: true
+
+monthly_completeness:
+  # Seuil de diagnostic pour signaler les mois incomplets (aligné sur clean_station_months.py)
+  missing_pct_threshold: 20.0
+  severe_missing_pct_threshold: 50.0
+  low_obs_days_threshold: 10
