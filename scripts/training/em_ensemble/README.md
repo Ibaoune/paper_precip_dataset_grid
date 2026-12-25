@@ -11,12 +11,14 @@ La chaîne historique déterministe [scripts/training/eobs/](../eobs/) n'est pas
 ```text
 scripts/training/em_ensemble/
 ├── config.yaml                  # Configuration déclarative V1 (sans altitude, team_cleaned par défaut, complétude TPS 100 %)
+├── grid.py                      # Grille native 0,1° (161 × 171 = 27 531 pixels, ordre C identique à eobs/ et eobs.nc)
 ├── prepare_data.py              # Préparation journalière, séparation physique/ERA5, exclusion validation, garde-fous stricts
 ├── monthly_totals.py            # Cumuls mensuels pour le fond TPS (mois complets, diagnostics incomplets séparés, chaîne journalière intacte)
 ├── tests/
+│   ├── test_grid.py             # Tests synthétiques de la grille native (dimensions, coins, ordre 1D/2D et comparaison NetCDF)
 │   ├── test_prepare_data.py     # Tests synthétiques de préparation, doublons, ERA5, validation et fenêtres vides
-│   └── test_monthly_totals.py   # Tests synthétiques de cumuls mensuels, années bissextiles, mois secs/incomplets et préservation journalière
-└── README.md                    # Documentation des entrées V1, du fond mensuel et du pilote janvier 2014
+│   └── test_monthly_totals.py   # Tests synthétiques de cumuls mensuels, années bissextiles, mois secs/incomplets et copie indépendante journalière
+└── README.md                    # Documentation des entrées V1, de la grille native, du fond mensuel et du pilote janvier 2014
 ```
 
 ### 1. `config.yaml`
@@ -47,6 +49,13 @@ Module de préparation des cumuls mensuels destinés au champ de fond mensuel TP
 - conserve séparément dans `incomplete_diagnostics` les diagnostics détaillés de tous les station-mois exclus ;
 - **ne supprime ni ne modifie aucune observation de la chaîne journalière** (`daily_data` reste strictement identique aux données préparées, y compris pour les stations dont le mois est incomplet pour le fond TPS).
 
+### 4. `grid.py`
+Module de génération et de validation de la grille native `0,1°` (sans altitude et sans changement de résolution) :
+- lit `grid` dans `config.yaml` (`lat_min=21.0`, `lat_max=37.0`, `lon_min=-17.0`, `lon_max=0.0`, `resolution=0.1`) ;
+- reproduit bit-à-bit les vecteurs `lats` (`161` points, `float64`), `lons` (`171` points, `float64`) et la matrice aplatie `coords_lat_lon` (`27 531 × 2`) de la chaîne historique `scripts/training/eobs/grid_generation.py` et du NetCDF `eobs.nc` ;
+- garantit la bijection en ordre C (`reshape_to_2d` / `flatten_from_2d`) entre l'indice plat `k = i * 171 + j` et la cellule `(lat[i], lon[j])` (longitude variant le plus vite, latitude en indice externe), et expose une vue `coords_lon_lat` (`[lon, lat]`) pour les moteurs spatiaux ;
+- fournit `compare_grid_to_netcdf` (et `--compare-nc` en CLI) pour vérifier l'égalité numérique exacte face à une grille NetCDF de référence.
+
 ---
 
 ## Entrées V1 et protocole pilote de janvier 2014
@@ -64,21 +73,25 @@ Aucune donnée observationnelle, fichier intermédiaire ou sortie HPC n'est vers
 ### Commandes d'exécution (tests et préparation uniquement)
 
 ```bash
-# 1. Suite de tests synthétiques (prepare_data + monthly_totals)
+# 1. Suite complète de tests synthétiques (grid + prepare_data + monthly_totals)
 conda run -n gridded_dataset python -m unittest discover \
     -s scripts/training/em_ensemble/tests -v
 
-# 2. Préparation journalière — pilote janvier 2014 (team_cleaned par défaut)
+# 2. Validation de la grille native 0,1° (et comparaison optionnelle avec eobs.nc)
+conda run -n gridded_dataset python scripts/training/em_ensemble/grid.py \
+    --compare-nc data/generated/interpolation_output/eobs.nc
+
+# 3. Préparation journalière — pilote janvier 2014 (team_cleaned par défaut)
 export EM_TEAM_DATA_ROOT="/path/to/corrected_dataset_project_root"
 conda run -n gridded_dataset python scripts/training/em_ensemble/prepare_data.py \
     --year 2014 --month 1 \
     --highlight-dates 2014-01-12 2014-01-17 2014-01-18 2014-01-27
 
-# 3. Cumuls mensuels pour le fond TPS — pilote janvier 2014 (complétude 100 % par défaut)
+# 4. Cumuls mensuels pour le fond TPS — pilote janvier 2014 (complétude 100 % par défaut)
 conda run -n gridded_dataset python scripts/training/em_ensemble/monthly_totals.py \
     --year 2014 --month 1
 
-# 4. Surcharge optionnelle du seuil de complétude pour étude de sensibilité
+# 5. Surcharge optionnelle du seuil de complétude pour étude de sensibilité
 conda run -n gridded_dataset python scripts/training/em_ensemble/monthly_totals.py \
     --year 2014 --month 1 --min-completeness-pct 80.0
 ```
