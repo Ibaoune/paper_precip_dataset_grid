@@ -724,7 +724,17 @@ def fit_monthly_tps_background_from_monthly(
             "lambda": model_parameters["lambda"],
             "eff_df": model_parameters["eff_df"],
             "gcv_score": model_parameters["gcv_score"],
+            "gcv_score_units": "(mm/month)^2",
+            "gcv_score_definition": (
+                "Penalized Generalized Cross-Validation criterion minimized to select lambda: "
+                "MSE / [1 - (cost * (EDF - nt) + nt) / n]^2"
+            ),
             "tau_hat_gcv": model_parameters["tau_hat_gcv"],
+            "tau_hat_gcv_units": "mm/month",
+            "tau_hat_gcv_definition": (
+                "GCV-based residual standard deviation (nugget SD) estimate: "
+                "sqrt(RSS / (n - EDF)), distinct from gcv_score"
+            ),
             "rho_hat": model_parameters["rho_hat"],
             "sigma_hat": model_parameters["sigma_hat"],
             "boundary_optimum": model_parameters["warning_table_gcv"]["boundary_optimum"],
@@ -876,7 +886,8 @@ def format_background_report(result: MonthlyBackgroundResult) -> str:
         "-" * 78,
         f"Selected lambda         : {ms['lambda']:.10g}",
         f"Effective df (EDF)      : {ms['eff_df']:.6f}",
-        f"GCV score               : {ms['gcv_score']:.6f}",
+        f"GCV score               : {ms['gcv_score']:.6f} (mm/month)^2  [minimized GCV criterion]",
+        f"GCV residual SD (tauHat): {ms['tau_hat_gcv']:.6f} mm/month      [sqrt(RSS / (n - EDF))]",
         f"Boundary optimum        : {ms['boundary_optimum']} (side={ms['boundary_side']}, warning={ms['warning_table_warning']}, refine={ms['warning_table_refine']})",
         f"R warnings count        : {ms['n_r_warnings']}",
         f"Fit vs predict max diff : {ms['max_abs_fit_vs_predict_diff']:.3e}",
