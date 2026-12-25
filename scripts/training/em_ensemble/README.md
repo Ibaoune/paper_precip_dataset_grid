@@ -52,13 +52,22 @@ avec $\eta(0) = 0$, un espace nul polynomial affine de dimension $n_t = \binom{m
 | `use_elevation` | `false` | Aucune covariable altitudinale dans EM-ENS-V1. |
 | `clamp_negative_to_zero` | `true` | Conservation séparée des champs bruts (`raw`) et bornés à zéro (`nonneg = max(0, raw)`). |
 
-### Sélection du lissage GCV dans `fields 16.3`
+### Sélection du lissage GCV dans `fields 16.3` et distinction `gcv_score` / `tau_hat_gcv`
 
-Dans `fields:::Krig.fgcv`, le score GCV minimisé en fonction de $\lambda$ est :
+Dans `fields:::Krig.fgcv`, le critère GCV pénalisé minimisé en fonction de $\lambda$ (`gcv_score`, exprimé en `(mm/month)²`) vaut :
 
 $$\mathrm{GCV}_{\text{fields}}(\lambda) = \frac{\mathrm{MSE}(\lambda)}{\left[ 1 - \dfrac{\text{cost} \cdot \bigl(\operatorname{tr}(A_\lambda) - n_t - \text{offset}\bigr) + n_t}{n} \right]^2}$$
 
 avec $n_t = 3$ et `offset = 0`. L'optimiseur `fields:::KrigFindLambda` évalue d'abord une grille de `200` valeurs couvrant $\operatorname{tr}(A_\lambda) \in [n_t + 0{,}001,\; 0{,}95\,n]$, puis applique un raffinement local autour du minimum intérieur ; tout minimum atteint en bordure est signalé explicitement via `fit$warningTable`.
+
+Deux diagnostics distincts sont extraits et **ne doivent pas être confondus** :
+
+- **`gcv_score`** (`(mm/month)²`) : valeur minimale du critère $\mathrm{GCV}_{\text{fields}}(\hat{\lambda})$ ci-dessus, utilisée pour sélectionner $\hat{\lambda}$ (sensible au facteur `cost = 1.1`).
+- **`tau_hat_gcv`** (`mm/month`) : estimation de l'écart-type du bruit résiduel (pépite) associée à $\hat{\lambda}$, calculée dans `fields:::KrigFindLambda` via `sqrt(Krig.fs2hat(lambda, info))` :
+
+$$\hat{\tau}_{\mathrm{GCV}} = \sqrt{\frac{\mathrm{RSS}(\hat{\lambda})}{n - \operatorname{tr}(A_{\hat{\lambda}})}}$$
+
+Cette grandeur est homogène aux précipitations (`mm/month`) et correspond à la racine de la variance résiduelle corrigée des degrés de liberté effectifs $\operatorname{EDF} = \operatorname{tr}(A_{\hat{\lambda}})$ (distincte de $\sqrt{\mathrm{GCV}_{\text{fields}}(\hat{\lambda})}$).
 
 ### Justification et limites du choix `cost = 1.1` et du paramétrage V1
 
@@ -82,12 +91,15 @@ scripts/training/em_ensemble/
 ├── grid.py                      # Grille native 0,1° (161 × 171 = 27 531 pixels, ordre C identique à eobs/ et eobs.nc)
 ├── background.R                 # Moteur R fields::Tps (ajustement GCV, prédictions stations + grille, diagnostics complets)
 ├── background.py                # Orchestrateur Python réutilisant monthly_totals.py et grid.py, vérifications et exports hors Git
-├── plot_background.py           # Figures diagnostiques reproductibles F01–F05 (PNG 300 dpi + PDF regroupé)
+├── clipping_diagnostics.py      # Diagnostics disjoints par région administrative des valeurs négatives et du seuillage (nonneg - raw)
+├── compare_tps.py               # Comparaison contrôlée entre ThinPlateSpline historique (lecture seule) et fields::Tps sur entrées identiques
+├── plot_background.py           # Figures diagnostiques standardisées F01–F07 (PNG 300 dpi + PDF regroupé)
 ├── tests/
 │   ├── test_prepare_data.py     # Tests synthétiques de préparation, doublons, ERA5, validation et fenêtres vides
 │   ├── test_monthly_totals.py   # Tests synthétiques de cumuls mensuels, années bissextiles et copie indépendante journalière
 │   ├── test_grid.py             # Tests synthétiques de la grille native (dimensions, coins, ordre 1D/2D et NetCDF)
-│   └── test_background.py       # Tests synthétiques de la TPS mensuelle (ordre spatial, négatifs, reproductibilité, validation)
+│   ├── test_background.py       # Tests synthétiques de la TPS mensuelle (ordre spatial, négatifs, reproductibilité, validation)
+│   └── test_compare_tps.py      # Tests synthétiques de comparaison contrôlée (identité des entrées, différences) et seuillage régional
 └── README.md                    # Documentation méthodologique et reproductibilité
 ```
 
@@ -108,15 +120,20 @@ Pour un mois `(YYYY, MM)` (ex. pilote `2014_01`), `background.py` et `plot_backg
 - **`data/generated/em_ensemble_v1/monthly_background/YYYY_MM/` :**
   - `em_ens_v1_monthly_tps_background_YYYY_MM.nc` : NetCDF4 sur la grille native `(lat=161, lon=171)` contenant `precip_background_raw`, `precip_background_nonneg` (en `mm/month`) et `is_negative_raw` ;
   - `station_diagnostics_YYYY_MM.csv` : prédictions brutes et non négatives aux coordonnées de tous les sites disponibles du mois (stations complètes + stations à mois incomplets), et résidus `observed - fitted` pour les stations complètes d'ajustement ;
-  - `model_parameters_YYYY_MM.json` : versions R/`fields`, paramètres TPS, $\lambda$, EDF, score GCV, table de bordure `warningTable`, avertissements R, écart `fit` vs `predict`, temps de calcul ;
-  - `summary_statistics_YYYY_MM.json` : statistiques agrégées anonymes de la grille (brut et non négatif, percentiles, pixels négatifs), métriques d'ajustement *in-sample* (total, physiques, ERA5) et résumé des prédictions aux sites incomplets.
+  - `model_parameters_YYYY_MM.json` : versions R/`fields`, paramètres TPS, $\lambda$, EDF, `gcv_score`, `tau_hat_gcv`, table de bordure `warningTable`, avertissements R, écart `fit` vs `predict`, temps de calcul ;
+  - `summary_statistics_YYYY_MM.json` : statistiques agrégées anonymes de la grille (brut et non négatif, percentiles, pixels négatifs), métriques d'ajustement *in-sample* (total, physiques, ERA5), définitions explicites de `gcv_score` et `tau_hat_gcv`, et résumé des prédictions aux sites incomplets ;
+  - `clipping_by_region_YYYY_MM.csv` : quantification par région administrative marocaine (partition disjointe des `12` régions en WGS84 + total Maroc) du nombre et pourcentage de pixels négatifs, minimum brut, correction moyenne et maximale (`nonneg - raw`), et variation de la moyenne régionale ;
+  - `tps_comparison_summary_YYYY_MM.csv`, `tps_comparison_report_YYYY_MM.json` et `em_ens_v1_tps_comparison_YYYY_MM.nc` : comparaison contrôlée (brut et non négatif séparément) entre la TPS historique (`scripts/training/eobs/Interpolation_methods.py`, réutilisée en lecture seule) et la TPS lissée par GCV (`fields::Tps`) sur des entrées strictement identiques (sans jamais utiliser les NetCDF historiques dont les entrées diffèrent).
 - **`data/generated/em_ensemble_v1/figures/monthly_background_YYYY_MM/` :**
   - `F01_observed_monthly_precipitation_YYYY_MM.png` (300 dpi) ;
   - `F02_tps_monthly_precipitation_background_YYYY_MM.png` (300 dpi) ;
-  - `F03_observed_and_interpolated_monthly_precipitation_YYYY_MM.png` (300 dpi) ;
-  - `F04_observed_vs_fitted_monthly_precipitation_YYYY_MM.png` (300 dpi) ;
-  - `F05_spatial_distribution_tps_residuals_YYYY_MM.png` (300 dpi) ;
-  - `EM_ENS_V1_monthly_tps_diagnostics_YYYY_MM.pdf` (PDF regroupant `F01`–`F05`).
+  - `F03_observed_and_interpolated_monthly_precipitation_YYYY_MM.png` (comparaison côte à côte sur échelle commune, 300 dpi) ;
+  - `F03_overlay_observed_and_interpolated_monthly_precipitation_YYYY_MM.png` (diagnostic en superposition conservé, 300 dpi) ;
+  - `F04_observed_vs_fitted_monthly_precipitation_YYYY_MM.png` (diagonale 1:1 et métriques *in-sample*, 300 dpi) ;
+  - `F05_spatial_distribution_tps_residuals_YYYY_MM.png` (résidus *in-sample*, palette divergente centrée sur zéro, 300 dpi) ;
+  - `F06_negative_tps_and_clipping_diagnostics_YYYY_MM.png` (3 panneaux masqués au Maroc : brut avec négatifs identifiés, non négatif, ajustement `nonneg - raw`, 300 dpi) ;
+  - `F07_tps_engine_comparison_YYYY_MM.png` (3 panneaux masqués au Maroc : TPS historique, TPS GCV, différence `GCV − Original`, 300 dpi) ;
+  - `EM_ENS_V1_monthly_tps_diagnostics_YYYY_MM.pdf` (PDF regroupant l'ensemble des figures `F01`–`F07`).
 
 ---
 
@@ -146,7 +163,11 @@ conda run -n gridded_dataset python scripts/training/em_ensemble/monthly_totals.
 conda run -n gridded_dataset python scripts/training/em_ensemble/background.py \
     --year 2014 --month 1
 
-# 6. Génération des figures diagnostiques F01–F05 (PNG 300 dpi + PDF regroupé)
+# 6. Comparaison contrôlée TPS historique (eobs) vs TPS GCV (fields) sur entrées identiques
+conda run -n gridded_dataset python scripts/training/em_ensemble/compare_tps.py \
+    --year 2014 --month 1
+
+# 7. Génération des figures diagnostiques F01–F07 (PNG 300 dpi + PDF regroupé) et CSV régional
 conda run -n gridded_dataset python scripts/training/em_ensemble/plot_background.py \
     --year 2014 --month 1
 ```
@@ -156,7 +177,8 @@ conda run -n gridded_dataset python scripts/training/em_ensemble/plot_background
 ## 8. Protocole de validation du pilote (`2014-01`)
 
 1. **Intégrité des entrées :** vérifier l'absence de doublons, la conservation des `10` points ERA5 (`A`–`J`), l'exclusion des stations de validation indépendante, la sélection exclusive des `204` station-mois complets (`194` physiques + `10` ERA5) pour l'ajustement TPS, et la préservation intégrale des observations journalières (y compris celles des `5` stations à mois incomplets).
-2. **Stabilité numérique de la GCV :** contrôler que $\lambda$ est un optimum intérieur (`boundary_optimum = false`, `refine = true`), sans avertissement numérique R, avec un nombre effectif de degrés de liberté $\operatorname{EDF}$ physiquement cohérent ($n_t < \operatorname{EDF} < n$) et une cohérence exacte entre `fit$fitted.values` et `predict(fit, x)`.
-3. **Cohérence spatiale et gestion des valeurs négatives :** vérifier la bijection `(lat, lon)` sur les `161 × 171 = 27 531` pixels, quantifier séparément les pixels négatifs bruts sur la grille rectangulaire complète et à l'intérieur du Maroc, et vérifier l'absence de valeurs non finies aux `209` sites évalués (complets + incomplets).
-4. **Distinction stricte ajustement vs validation indépendante :** les métriques calculées sur les `204` stations complètes (`RMSE`, `MAE`, biais, corrélation $r$, $R^2$ et figures `F04`–`F05`) constituent exclusivement des **diagnostics d'ajustement *in-sample*** (qui reflètent le degré de lissage imposé par la GCV à `cost = 1.1` et l'absence de covariable d'altitude), et **non** une validation indépendante. L'évaluation hors échantillon est réservée aux `10` stations de validation maintenues strictement exclues de toute étape d'ajustement.
-5. **Inspection visuelle (`F01`–`F05`) :** inspecter le PDF regroupé afin de valider la cohérence spatiale du fond mensuel (gradient Nord–Sud, rôle stabilisateur des points ERA5 au Sud, structure spatiale des résidus en zones montagneuses) avant d'engager les étapes suivantes (occurrence, anomalies journalières GAM, simulations conditionnelles).
+2. **Stabilité numérique de la GCV :** contrôler que $\lambda$ est un optimum intérieur (`boundary_optimum = false`, `refine = true`), sans avertissement numérique R, avec un nombre effectif de degrés de liberté $\operatorname{EDF}$ physiquement cohérent ($n_t < \operatorname{EDF} < n$), une distinction nette entre `gcv_score` (`(mm/month)²`) et `tau_hat_gcv` (`mm/month`), et une cohérence exacte entre `fit$fitted.values` et `predict(fit, x)`.
+3. **Diagnostic du seuillage à zéro (`F06` et CSV régional) :** vérifier la bijection `(lat, lon)` sur les `161 × 171 = 27 531` pixels, localiser les zones négatives brutes au Maroc et quantifier par région administrative l'ajustement `nonneg - raw` et la variation de moyenne régionale, sans modifier la règle de correction `max(0, raw)`.
+4. **Comparaison contrôlée avec la TPS historique (`F07` et CSV comparatif) :** appliquer la classe `ThinPlateSpline` de `scripts/training/eobs/Interpolation_methods.py` (interpolateur RBF exact sans espace nul polynomial ni sélection GCV, $\operatorname{EDF} \approx n$) et `fields::Tps` (`cost = 1.1`) sur des entrées strictement identiques (empreinte SHA-256 vérifiée), en comparant séparément les champs bruts et non négatifs (sans recours aux NetCDF historiques dont les stations d'entrée diffèrent).
+5. **Distinction stricte ajustement vs validation indépendante :** les métriques calculées sur les `204` stations complètes (`RMSE`, `MAE`, biais, corrélation $r$, $R^2$ et figures `F04`–`F05`) constituent exclusivement des **diagnostics d'ajustement *in-sample***, et **non** une validation indépendante. L'évaluation hors échantillon est réservée aux `10` stations de validation maintenues strictement exclues de toute étape d'ajustement.
+6. **Inspection visuelle (`F01`–`F07`) :** inspecter le PDF regroupé afin de valider scientifiquement le fond mensuel avant d'engager les étapes ultérieures (occurrence, anomalies journalières GAM, simulations conditionnelles).
