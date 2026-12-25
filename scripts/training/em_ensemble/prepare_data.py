@@ -370,6 +370,25 @@ def compute_monthly_completeness(
     )
     n_months = len(ym_pairs)
 
+    def _empty_subset() -> dict[str, Any]:
+        return {
+            "unique_stations": 0,
+            "months_in_window": int(n_months),
+            "theoretical_station_months": 0,
+            "present_station_months": 0,
+            "absent_station_months": 0,
+            "complete_station_months": 0,
+            "complete_pct_of_present": 0.0,
+            "incomplete_station_months": 0,
+            "incomplete_pct_of_present": 0.0,
+            f"missing_ge_{int(warn_pct)}pct": 0,
+            f"missing_ge_{int(severe_pct)}pct": 0,
+            f"observed_le_{low_days}d": 0,
+            "observed_eq_1d": 0,
+            "incomplete_with_zero_total": 0,
+            "over_row_count_station_months": 0,
+        }
+
     if df.empty:
         empty_df = pd.DataFrame(
             columns=[
@@ -387,7 +406,11 @@ def compute_monthly_completeness(
                 "monthly_total_mm",
             ]
         )
-        return empty_df, {"months_in_window": n_months, "present_station_months": 0}
+        return empty_df, {
+            "all": _empty_subset(),
+            "physical": _empty_subset(),
+            "era5": _empty_subset(),
+        }
 
     grouped = (
         df.groupby(["Station", "is_era5", "Year", "Month"], observed=True)
@@ -583,6 +606,11 @@ def prepare_em_data(
 
     # Assemble blocking issues
     blocking: list[str] = []
+    if len(df_work) == 0:
+        blocking.append(
+            "No observations remain after time-window filtering and "
+            "validation-station exclusion."
+        )
     if any(v > 0 for v in raw_nulls.values()):
         blocking.append(f"Null values detected in raw columns: {raw_nulls}")
     if invalid_dates > 0:
@@ -764,6 +792,16 @@ def format_report(
         ts_set = [pd.Timestamp(d) for d in highlight_dates]
         sub = ds.loc[ds["date"].isin(ts_set)].sort_values("date")
         for _, r in sub.iterrows():
+            tot_mean = (
+                f"{r['mean_precip_total_mm']:.2f}"
+                if pd.notna(r["mean_precip_total_mm"])
+                else "N/A"
+            )
+            phys_mean = (
+                f"{r['mean_precip_physical_mm']:.2f}"
+                if pd.notna(r["mean_precip_physical_mm"])
+                else "N/A"
+            )
             era5_mean = (
                 f"{r['mean_precip_era5_mm']:.2f}"
                 if pd.notna(r["mean_precip_era5_mm"])
@@ -777,8 +815,7 @@ def format_report(
                 f"wet(ids/rows): total={int(r['wet_ids_total'])}/{int(r['wet_rows_total'])} "
                 f"[phys={int(r['wet_ids_physical'])}/{int(r['wet_rows_physical'])}, "
                 f"era5={int(r['wet_ids_era5'])}] | "
-                f"mean_mm(tot/phys/era5)={r['mean_precip_total_mm']:.2f}/"
-                f"{r['mean_precip_physical_mm']:.2f}/{era5_mean}"
+                f"mean_mm(tot/phys/era5)={tot_mean}/{phys_mean}/{era5_mean}"
             )
 
     lines.append("=" * 74)
