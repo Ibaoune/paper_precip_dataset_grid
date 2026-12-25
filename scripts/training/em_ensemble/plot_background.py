@@ -75,6 +75,11 @@ RAW_NEG_BOUNDS = np.array([-30.0, -20.0, -10.0, -5.0, 0.0], dtype=float)
 RAW_PRECIP_BOUNDS = np.concatenate([RAW_NEG_BOUNDS[:-1], PRECIP_BOUNDS])
 # Clipping adjustment bounds: nonneg - raw (mm/month, >= 0)
 CLIPPING_BOUNDS = np.array([0.0, 2.0, 5.0, 10.0, 15.0, 20.0, 25.0], dtype=float)
+# Symmetric zero-centered diverging difference bounds for F07 (GCV - Original, mm/month)
+TPS_DIFF_BOUNDS = np.array(
+    [-60.0, -40.0, -25.0, -15.0, -5.0, 5.0, 15.0, 25.0, 40.0, 60.0],
+    dtype=float,
+)
 # Zero-centered symmetric diverging residual bounds (mm/month) for F05
 RESIDUAL_BOUNDS = np.array(
     [-75.0, -50.0, -30.0, -15.0, -5.0, 5.0, 15.0, 30.0, 50.0, 75.0],
@@ -349,6 +354,15 @@ def _build_clipping_cmap_norm() -> tuple[mpl.colors.Colormap, BoundaryNorm]:
     cmap = mpl.colormaps["YlOrRd"].copy()
     cmap.set_over("#67000d")
     norm = BoundaryNorm(CLIPPING_BOUNDS, ncolors=cmap.N, extend="max")
+    return cmap, norm
+
+
+def _build_tps_diff_cmap_norm() -> tuple[mpl.colors.Colormap, BoundaryNorm]:
+    """Zero-centered symmetric diverging colormap for GCV TPS minus original TPS."""
+    cmap = mpl.colormaps["RdBu"].copy()
+    cmap.set_under("#4d0000")
+    cmap.set_over("#053061")
+    norm = BoundaryNorm(TPS_DIFF_BOUNDS, ncolors=cmap.N, extend="both")
     return cmap, norm
 
 
@@ -828,6 +842,99 @@ def _make_f06_negative_and_clipping_map(
     return fig
 
 
+def _make_f07_tps_engine_comparison_map(
+    lats: np.ndarray,
+    lons: np.ndarray,
+    orig_nonneg_masked: np.ndarray,
+    gcv_nonneg_masked: np.ndarray,
+    diff_nonneg_masked: np.ndarray,
+    regions: gpd.GeoDataFrame,
+    national: gpd.GeoDataFrame,
+    period_label: str,
+) -> plt.Figure:
+    """F07: Controlled comparison of original TPS vs GCV-smoothed TPS over Morocco."""
+    pos_cmap, pos_norm = _build_shared_precip_cmap_norm()
+    diff_cmap, diff_norm = _build_tps_diff_cmap_norm()
+
+    lon_edges = _centers_to_edges(lons)
+    lat_edges = _centers_to_edges(lats)
+
+    fig = plt.figure(figsize=(15.6, 6.4), constrained_layout=True)
+    gs = fig.add_gridspec(2, 3, height_ratios=[1.0, 0.055], hspace=0.08, wspace=0.08)
+
+    ax_orig = fig.add_subplot(gs[0, 0])
+    ax_gcv = fig.add_subplot(gs[0, 1])
+    ax_diff = fig.add_subplot(gs[0, 2])
+    cax_shared = fig.add_subplot(gs[1, 0:2])
+    cax_diff = fig.add_subplot(gs[1, 2])
+
+    # (a) Original TPS
+    _style_morocco_map_axis(ax_orig, regions, national, fill_land=True, show_ylabel=True)
+    mesh_orig = ax_orig.pcolormesh(
+        lon_edges,
+        lat_edges,
+        orig_nonneg_masked,
+        cmap=pos_cmap,
+        norm=pos_norm,
+        shading="flat",
+        zorder=2,
+    )
+    ax_orig.set_title("(a) Original TPS", fontsize=10.8, pad=6)
+
+    # (b) GCV-smoothed TPS
+    _style_morocco_map_axis(ax_gcv, regions, national, fill_land=True, show_ylabel=False)
+    ax_gcv.pcolormesh(
+        lon_edges,
+        lat_edges,
+        gcv_nonneg_masked,
+        cmap=pos_cmap,
+        norm=pos_norm,
+        shading="flat",
+        zorder=2,
+    )
+    ax_gcv.set_title("(b) GCV-smoothed TPS", fontsize=10.8, pad=6)
+
+    # (c) GCV-smoothed TPS minus original TPS
+    _style_morocco_map_axis(ax_diff, regions, national, fill_land=True, show_ylabel=False)
+    mesh_diff = ax_diff.pcolormesh(
+        lon_edges,
+        lat_edges,
+        diff_nonneg_masked,
+        cmap=diff_cmap,
+        norm=diff_norm,
+        shading="flat",
+        zorder=2,
+    )
+    ax_diff.set_title("(c) GCV-smoothed TPS minus original TPS", fontsize=10.8, pad=6)
+
+    cbar_shared = fig.colorbar(
+        mesh_orig,
+        cax=cax_shared,
+        orientation="horizontal",
+        extend="max",
+        ticks=PRECIP_BOUNDS,
+    )
+    cbar_shared.set_label("Non-negative Monthly Precipitation Background (mm/month)", fontsize=9.3)
+    cbar_shared.ax.tick_params(labelsize=8.4)
+
+    cbar_diff = fig.colorbar(
+        mesh_diff,
+        cax=cax_diff,
+        orientation="horizontal",
+        extend="both",
+        ticks=TPS_DIFF_BOUNDS,
+    )
+    cbar_diff.set_label("Difference: GCV − Original (mm/month)", fontsize=9.3)
+    cbar_diff.ax.tick_params(labelsize=8.2)
+
+    fig.suptitle(
+        f"Controlled Comparison of Monthly TPS Engines ({period_label})",
+        fontsize=12.0,
+        fontweight="bold",
+    )
+    return fig
+
+
 def generate_monthly_tps_figures(
     config: dict[str, Any] | None = None,
     config_path: str | Path = DEFAULT_CONFIG_PATH,
@@ -979,6 +1086,32 @@ def generate_monthly_tps_figures(
             ),
         ),
     ]
+
+    # Include F07 controlled comparison figure when comparison NetCDF is available
+    comp_nc_path = bg_dir / f"em_ens_v1_tps_comparison_{tag}.nc"
+    if comp_nc_path.exists():
+        with xr.open_dataset(comp_nc_path) as comp_ds:
+            orig_nn_2d = np.asarray(comp_ds["orig_tps_nonneg"].values, dtype=np.float64)
+            gcv_nn_2d = np.asarray(comp_ds["gcv_tps_nonneg"].values, dtype=np.float64)
+            diff_nn_2d = np.asarray(
+                comp_ds["diff_gcv_minus_orig_nonneg"].values, dtype=np.float64
+            )
+        figures_spec.append(
+            (
+                "F07",
+                f"F07_tps_engine_comparison_{tag}.png",
+                _make_f07_tps_engine_comparison_map(
+                    lats,
+                    lons,
+                    np.where(morocco_mask, orig_nn_2d, np.nan),
+                    np.where(morocco_mask, gcv_nn_2d, np.nan),
+                    np.where(morocco_mask, diff_nn_2d, np.nan),
+                    regions,
+                    national,
+                    period_label,
+                ),
+            )
+        )
 
     output_paths: dict[str, Path] = {"clipping_csv": clipping_csv_path}
     pdf_path = fig_dir / f"EM_ENS_V1_monthly_tps_diagnostics_{tag}.pdf"
