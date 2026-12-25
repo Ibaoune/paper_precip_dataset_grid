@@ -110,3 +110,35 @@ monthly_background:
   min_completeness_pct: 100.0
   # Conserver les pseudo-stations ERA5 (A-J) dans le fond mensuel TPS
   include_era5: true
+  # Transformation de la variable cible : aucune (cumuls mensuels directs en mm, sans racine carrée)
+  transform: "none"
+  # Paramètres du lissage full TPS 2D (Cornes et al., 2018) sans altitude
+  tps:
+    engine: "fields::Tps"
+    language: "R"
+    r_package: "fields"
+    r_module: "R-bundle-CRAN/2024.11-foss-2024a"
+    m: 2
+    method: "GCV"
+    GCV: true
+    cost: 1.1
+    scale_type: "unscaled"
+    lon_lat: false
+    coordinate_order:
+      - "Longitude"
+      - "Latitude"
+    coordinate_units: "degrees"
+    lambda: null
+    use_elevation: false
+    clamp_negative_to_zero: true
+
+outputs:
+  # Répertoire dédié EM-ENS-V1 hors suivi Git (ignoré via data/* dans .gitignore)
+  root_dir: "data/generated/em_ensemble_v1"
+  monthly_background_subdir: "monthly_background"
+  figures_subdir: "figures"
+
+visualization:
+  # Frontières administratives du Maroc déjà disponibles dans le projet
+  morocco_shapefile: "data/raw/boundaries/DA_12Region_Shapefiles/DA_REGIONS_12R.shp"
+  dpi: 300
