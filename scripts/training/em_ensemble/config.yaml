@@ -13,7 +13,7 @@ features:
 
 inputs:
   # Profil par défaut (modifiable via --dataset ou remplacé par --input-csv)
-  default_dataset: "local_cleaned"
+  default_dataset: "team_cleaned"
   # Variable d'environnement optionnelle pour pointer vers un répertoire externe corrigé
   # (aucun chemin absolu HPC/personnel n'est codé en dur dans le dépôt)
   external_root_env: "EM_TEAM_DATA_ROOT"
