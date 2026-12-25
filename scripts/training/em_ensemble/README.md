@@ -1,97 +1,162 @@
 # EM-ENS-V1 — Chaîne ensembliste E-OBS / Cornes et al. (2018)
 
-Ce répertoire accueille le développement progressif de la version ensembliste de la méthode **EM** (*E-OBS-style*) pour quantifier les incertitudes spatiales des précipitations journalières au Maroc selon Cornes et al. (2018), **sans intégrer l'altitude dans cette V1** (`features.use_elevation: false`).
+## 1. Objectif scientifique
 
-La chaîne historique déterministe [scripts/training/eobs/](../eobs/) n'est pas modifiée et reste figée comme référence du manuscrit.
+Ce répertoire développe la chaîne ensembliste **EM-ENS-V1** (*E-OBS-style*) dédiée à la spatialisation et à la quantification des incertitudes des précipitations journalières au Maroc sur la période `1979–2014`, selon l'architecture méthodologique de Cornes et al. (2018).
+
+Conformément à la décomposition en deux niveaux de l'approche E-OBS, la présente étape construit et valide exclusivement le **champ de fond mensuel (*monthly background*)** par **full 2D Thin-Plate Spline (TPS)**, **sans intégrer l'altitude dans cette V1** (`features.use_elevation: false`) et **sans transformation racine carrée** (`monthly_background.transform: "none"`). L'interpolation de l'occurrence, le modèle GAM journalier des anomalies et les simulations conditionnelles restent volontairement hors périmètre tant que le champ de fond mensuel pilote (`2014-01`) n'est pas scientifiquement validé.
+
+La chaîne déterministe historique [scripts/training/eobs/](../eobs/) n'est pas modifiée et reste figée comme référence du manuscrit.
 
 ---
 
-## Structure actuelle
+## 2. Référence bibliographique
+
+Cornes, R. C., van der Schrier, G., van den Besselaar, E. J. M., & Jones, P. D. (2018). An Ensemble Version of the E-OBS Temperature and Precipitation Data Sets. *Journal of Geophysical Research: Atmospheres*, 123(17), 9391–9409. https://doi.org/10.1029/2017JD028200
+
+---
+
+## 3. Formulation mathématique de la full 2D TPS
+
+Pour un mois donné disposant de $n$ sites complets aux coordonnées géographiques $\mathbf{x}_i = (\text{lon}_i, \text{lat}_i) \in \mathbb{R}^2$ et aux cumuls mensuels observés $y_i$ (en `mm/month`), la spline plaque mince bidimensionnelle d'ordre $m = 2$ minimise la fonctionnelle pénalisée :
+
+$$\min_{f \in \mathcal{H}_2} \left\{ \frac{1}{n} \sum_{i=1}^{n} \bigl(y_i - f(\mathbf{x}_i)\bigr)^2 + \lambda \, J_2(f) \right\}$$
+
+où l'énergie de courbure (*bending energy*) bidimensionnelle d'ordre $m = 2$ s'écrit :
+
+$$J_2(f) = \iint_{\mathbb{R}^2} \left[ \left(\frac{\partial^2 f}{\partial x_1^2}\right)^2 + 2 \left(\frac{\partial^2 f}{\partial x_1 \partial x_2}\right)^2 + \left(\frac{\partial^2 f}{\partial x_2^2}\right)^2 \right] dx_1 \, dx_2$$
+
+La solution exacte (*full TPS*, sans troncature de rang ni sous-échantillonnage de nœuds) admet la représentation unique :
+
+$$\hat{f}(\mathbf{x}) = d_0 + d_1 x_1 + d_2 x_2 + \sum_{i=1}^{n} c_i \, \eta\bigl(\|\mathbf{x} - \mathbf{x}_i\|_2\bigr), \qquad \eta(r) = \frac{1}{8\pi} r^2 \ln(r)$$
+
+avec $\eta(0) = 0$, un espace nul polynomial affine de dimension $n_t = \binom{m + d - 1}{d} = 3$ en dimension $d = 2$, et les contraintes d'orthogonalité $\sum_{i=1}^{n} c_i = \sum_{i=1}^{n} c_i x_{i,1} = \sum_{i=1}^{n} c_i x_{i,2} = 0$. En notation matricielle, le vecteur ajusté aux sites s'écrit $\hat{\mathbf{y}} = A(\lambda)\mathbf{y}$, où $A(\lambda)$ est la matrice de lissage (*hat matrix*) et $\operatorname{EDF}(\lambda) = \operatorname{tr}\bigl(A(\lambda)\bigr)$ le nombre effectif de degrés de liberté.
+
+---
+
+## 4. Paramètres et sélection automatique du lissage (GCV)
+
+### Paramètres configurés (`config.yaml` → `monthly_background.tps`)
+
+| Paramètre | Valeur V1 | Rôle technique |
+| :--- | :--- | :--- |
+| `engine` | `fields::Tps` | Full 2D TPS exacte en R (`fields 16.3`, R `4.4.2`, module EasyBuild `R-bundle-CRAN/2024.11-foss-2024a`). |
+| `m` | `2` | Ordre de dérivation de la pénalité de courbure ($p = 2m - d = 2$, espace nul $n_t = 3$). |
+| `method` / `GCV` | `"GCV"` / `TRUE` | Sélection automatique de $\lambda$ par validation croisée généralisée. |
+| `lambda` | `null` | Aucun lissage fixé manuellement ; estimation automatique par GCV. |
+| `cost` | `1.1` | Facteur d'inflation GCV contre le sous-lissage. |
+| `scale_type` | `"unscaled"` | Désactive la normalisation par axe `[0, 1]` par défaut de `fields::Tps` (`x.center = [0, 0]`, `x.scale = [1, 1]`). |
+| `lon_lat` | `false` | Distance euclidienne directe sur `(Longitude, Latitude)` en degrés décimaux. |
+| `coordinate_order` | `["Longitude", "Latitude"]` | Ordre explicite vérifié de bout en bout entre Python et R. |
+| `transform` | `"none"` | Interpolation directe des cumuls mensuels en `mm/month` (aucune racine carrée). |
+| `use_elevation` | `false` | Aucune covariable altitudinale dans EM-ENS-V1. |
+| `clamp_negative_to_zero` | `true` | Conservation séparée des champs bruts (`raw`) et bornés à zéro (`nonneg = max(0, raw)`). |
+
+### Sélection du lissage GCV dans `fields 16.3`
+
+Dans `fields:::Krig.fgcv`, le score GCV minimisé en fonction de $\lambda$ est :
+
+$$\mathrm{GCV}_{\text{fields}}(\lambda) = \frac{\mathrm{MSE}(\lambda)}{\left[ 1 - \dfrac{\text{cost} \cdot \bigl(\operatorname{tr}(A_\lambda) - n_t - \text{offset}\bigr) + n_t}{n} \right]^2}$$
+
+avec $n_t = 3$ et `offset = 0`. L'optimiseur `fields:::KrigFindLambda` évalue d'abord une grille de `200` valeurs couvrant $\operatorname{tr}(A_\lambda) \in [n_t + 0{,}001,\; 0{,}95\,n]$, puis applique un raffinement local autour du minimum intérieur ; tout minimum atteint en bordure est signalé explicitement via `fit$warningTable`.
+
+### Justification et limites du choix `cost = 1.1` et du paramétrage V1
+
+- **Justification de `cost = 1.1` :** la GCV standard (`cost = 1.0`) tend occasionnellement à sous-lisser les surfaces de précipitations en présence de gradients forts ou de regroupements de stations. Le facteur d'inflation `1.1` suit le principe de Cornes et al. (2018) afin de favoriser une surface de fond mensuelle plus lisse et plus stable.
+- **Distinction mathématique `fields` (`cost`) vs `mgcv` (`gamma`) :** dans `fields::Tps`, `cost = 1.1` gonfle uniquement les degrés de liberté non paramétriques $\operatorname{tr}(A_\lambda) - n_t$, alors que `mgcv::gam(..., gamma = 1.1)` gonfle la totalité de $\operatorname{tr}(A_\lambda)$ (espace nul linéaire inclus), soit une différence de $+0{,}3$ au dénominateur en 2D.
+- **Limites explicites de la V1 (assumées pour cette étape de référence) :**
+  1. **Coordonnées en degrés non projetées (`lon.lat = FALSE`, `scale.type = "unscaled"`) :** la métrique euclidienne en degrés introduit une compression zonale $\cos(\text{lat}) \approx 0{,}81\text{–}0{,}93$ sur le Maroc ; une comparaison avec une projection métrique en km (`pyproj`) ou `lon.lat = TRUE, scale.type = "unscaled"` pourra être conduite en sensibilité.
+  2. **Absence d'altitude :** les gradients orographiques (Rif, Moyen Atlas, Haut Atlas) ne sont pas expliqués explicitement dans cette V1 et se reflètent dans les résidus locaux.
+  3. **Extrapolation négative :** une TPS non contrainte peut extrapoler des valeurs négatives loin du réseau de stations (notamment hors Maroc sur l'océan Atlantique et les marges arides) ; les sorties conservent séparément les prédictions brutes (`raw`) et les prédictions seuillées à zéro (`nonneg`).
+  4. **Absence de transformation racine carrée :** l'ajustement direct en `mm/month` facilite l'audit physique initial mais n'atténue pas l'hétéroscédasticité entre le Nord humide et le Sud aride.
+
+---
+
+## 5. Architecture du module
 
 ```text
 scripts/training/em_ensemble/
-├── config.yaml                  # Configuration déclarative V1 (sans altitude, team_cleaned par défaut, complétude TPS 100 %)
-├── grid.py                      # Grille native 0,1° (161 × 171 = 27 531 pixels, ordre C identique à eobs/ et eobs.nc)
+├── config.yaml                  # Configuration déclarative V1 (entrées, grille 0,1°, complétude 100 %, full TPS sans altitude)
 ├── prepare_data.py              # Préparation journalière, séparation physique/ERA5, exclusion validation, garde-fous stricts
-├── monthly_totals.py            # Cumuls mensuels pour le fond TPS (mois complets, diagnostics incomplets séparés, chaîne journalière intacte)
+├── monthly_totals.py            # Cumuls mensuels pour le fond TPS (règle 100 % bissextiles incluses, chaîne journalière intacte)
+├── grid.py                      # Grille native 0,1° (161 × 171 = 27 531 pixels, ordre C identique à eobs/ et eobs.nc)
+├── background.R                 # Moteur R fields::Tps (ajustement GCV, prédictions stations + grille, diagnostics complets)
+├── background.py                # Orchestrateur Python réutilisant monthly_totals.py et grid.py, vérifications et exports hors Git
+├── plot_background.py           # Figures diagnostiques reproductibles F01–F05 (PNG 300 dpi + PDF regroupé)
 ├── tests/
-│   ├── test_grid.py             # Tests synthétiques de la grille native (dimensions, coins, ordre 1D/2D et comparaison NetCDF)
 │   ├── test_prepare_data.py     # Tests synthétiques de préparation, doublons, ERA5, validation et fenêtres vides
-│   └── test_monthly_totals.py   # Tests synthétiques de cumuls mensuels, années bissextiles, mois secs/incomplets et copie indépendante journalière
-└── README.md                    # Documentation des entrées V1, de la grille native, du fond mensuel et du pilote janvier 2014
+│   ├── test_monthly_totals.py   # Tests synthétiques de cumuls mensuels, années bissextiles et copie indépendante journalière
+│   ├── test_grid.py             # Tests synthétiques de la grille native (dimensions, coins, ordre 1D/2D et NetCDF)
+│   └── test_background.py       # Tests synthétiques de la TPS mensuelle (ordre spatial, négatifs, reproductibilité, validation)
+└── README.md                    # Documentation méthodologique et reproductibilité
 ```
-
-### 1. `config.yaml`
-Définit de manière déclarative et portable (sans aucun chemin absolu personnel ou spécifique au cluster) :
-- le profil d'entrée par défaut **`team_cleaned`** (résolu via `${EM_TEAM_DATA_ROOT}`, `--external-root` ou remplacé par `--input-csv`) ainsi que les profils locaux relatifs (`local_cleaned`, `local_raw`) ;
-- la désactivation explicite de l'altitude (`features.use_elevation: false`) ;
-- la grille EM native (`21–37 °N`, `17 °W–0 °`, pas `0,1°`) et la période d'étude (`1979–2014`) ;
-- les 10 pseudo-stations auxiliaires ERA5 (`A`–`J`, conservées lorsqu'elles sont présentes) et les 10 stations de validation indépendante (exclues à l'identique de `scripts/training/eobs/main.py`) ;
-- la politique stricte de refus des doublons (`refuse_silent_duplicate_resolution: true`) ;
-- la règle de sélection du fond mensuel TPS (`monthly_background.min_completeness_pct: 100.0`, `include_era5: true`) ;
-- la configuration du mois pilote (`2014-01`) et de ses dates de référence.
-
-### 2. `prepare_data.py`
-Module de préparation et d'audit des observations journalières (sans altitude) :
-- résout dynamiquement les chemins d'entrée (`--input-csv`, `--dataset`, `--external-root`, `${EM_TEAM_DATA_ROOT}`) ;
-- contrôle le schéma (`Date`, `Station`, `Precipitation`, `Latitude`, `Longitude`), les valeurs nulles, les bornes physiques (`0–500 mm/j`) et l'emprise géographique ;
-- exclut les 10 stations de validation indépendante ;
-- conserve les 10 pseudo-stations ERA5 (`A`–`J`) lorsqu'elles sont présentes et distingue explicitement les deux catégories (`is_era5`, `station_type` = `"physical"` ou `"era5"`) ;
-- vérifie l'unicité de `(Station, Date)` et `(Latitude, Longitude, Date)`, l'unicité des coordonnées par station et l'absence de partage de coordonnées entre identifiants distincts ;
-- **refuse toute résolution silencieuse des doublons** (`DuplicateDataError`) et **bloque toute fenêtre vide** après filtrage temporel et exclusion des stations de validation (`DataIntegrityError`) en mode modélisation, tout en préservant les diagnostics complets en mode `--audit-only` ;
-- n'affiche que des statistiques agrégées (aucun identifiant ni observation individuelle confidentielle en sortie console).
-
-### 3. `monthly_totals.py`
-Module de préparation des cumuls mensuels destinés au champ de fond mensuel TPS (sans exécuter l'interpolation TPS à ce stade et sans altitude) :
-- réutilise directement `prepare_data.py` (conserve ERA5, exclut les 10 stations de validation, propage le refus strict des doublons et fenêtres vides) ;
-- calcule le cumul mensuel en `mm` pour chaque couple `(Station, Year, Month)` et vérifie le nombre exact de jours calendaires via `calendar.monthrange` (**années bissextiles incluses**, ex. février = `29` jours en 2012/2000 et `28` jours en 2014/1900) ;
-- retient dans `background_monthly` uniquement les station-mois vérifiant la règle de complétude configurable (**`100 %` par défaut**, modifiable via `monthly_background.min_completeness_pct` ou `--min-completeness-pct`) — les mois complets secs (`0 mm`) sont conservés ;
-- conserve séparément dans `incomplete_diagnostics` les diagnostics détaillés de tous les station-mois exclus ;
-- **ne supprime ni ne modifie aucune observation de la chaîne journalière** (`daily_data` reste strictement identique aux données préparées, y compris pour les stations dont le mois est incomplet pour le fond TPS).
-
-### 4. `grid.py`
-Module de génération et de validation de la grille native `0,1°` (sans altitude et sans changement de résolution) :
-- lit `grid` dans `config.yaml` (`lat_min=21.0`, `lat_max=37.0`, `lon_min=-17.0`, `lon_max=0.0`, `resolution=0.1`) ;
-- reproduit bit-à-bit les vecteurs `lats` (`161` points, `float64`), `lons` (`171` points, `float64`) et la matrice aplatie `coords_lat_lon` (`27 531 × 2`) de la chaîne historique `scripts/training/eobs/grid_generation.py` et du NetCDF `eobs.nc` ;
-- garantit la bijection en ordre C (`reshape_to_2d` / `flatten_from_2d`) entre l'indice plat `k = i * 171 + j` et la cellule `(lat[i], lon[j])` (longitude variant le plus vite, latitude en indice externe), et expose une vue `coords_lon_lat` (`[lon, lat]`) pour les moteurs spatiaux ;
-- fournit `compare_grid_to_netcdf` (et `--compare-nc` en CLI) pour vérifier l'égalité numérique exacte face à une grille NetCDF de référence.
 
 ---
 
-## Entrées V1 et protocole pilote de janvier 2014
+## 6. Entrées et sorties
 
-Aucune donnée observationnelle, fichier intermédiaire ou sortie HPC n'est versionné dans Git.
+### Entrées (non versionnées dans Git)
 
-- **`team_cleaned`** (**défaut V1**, via `EM_TEAM_DATA_ROOT` ou `--external-root`) : version corrigée à `227` stations (`217` physiques + `10` pseudo-stations ERA5 `A`–`J`), `0` doublon `(Station, Date)`, `0` conflit de coordonnées.
-- **`local_cleaned`** (`data/intermediate/stations/ABH_cleaned.csv`, copie historique locale) : `217` identifiants physiques, `0` point ERA5, `1` identifiant dupliqué sur deux sites distants (`10 701` lignes en excès sur 1979–2014). Bloqué en mode strict (`DuplicateDataError`) et inspectable uniquement via `--audit-only`.
+- **`team_cleaned`** (**profil par défaut**, résolu via `${EM_TEAM_DATA_ROOT}`, `--external-root` ou `--input-csv`) : version corrigée à `227` stations (`217` physiques + `10` pseudo-stations ERA5 `A`–`J`), `0` doublon `(Station, Date)`, `0` conflit de coordonnées. Les `10` stations de validation indépendante sont exclues à l'identique de `scripts/training/eobs/main.py`.
+- **`local_cleaned`** (`data/intermediate/stations/ABH_cleaned.csv`) : copie historique locale à `217` identifiants physiques (`0` ERA5, `1` identifiant dupliqué) ; bloquée en mode modélisation (`DuplicateDataError`), inspectable uniquement via `--audit-only`.
+- **Frontières marocaines :** `data/raw/boundaries/DA_12Region_Shapefiles/DA_REGIONS_12R.shp`.
 
-### Journées pilotes (`2014-01`)
-- **`2014-01-12`** : régime faible (`5–10` sites humides) ;
-- **`2014-01-27`** : régime intermédiaire (`50–70` sites humides) ;
-- **`2014-01-17`** et **`2014-01-18`** : régimes étendus (`> 150` sites humides).
+### Sorties EM-ENS-V1 (répertoire dédié hors Git, ignoré via `data/*`)
 
-### Commandes d'exécution (tests et préparation uniquement)
+Pour un mois `(YYYY, MM)` (ex. pilote `2014_01`), `background.py` et `plot_background.py` enregistrent respectivement :
+
+- **`data/generated/em_ensemble_v1/monthly_background/YYYY_MM/` :**
+  - `em_ens_v1_monthly_tps_background_YYYY_MM.nc` : NetCDF4 sur la grille native `(lat=161, lon=171)` contenant `precip_background_raw`, `precip_background_nonneg` (en `mm/month`) et `is_negative_raw` ;
+  - `station_diagnostics_YYYY_MM.csv` : prédictions brutes et non négatives aux coordonnées de tous les sites disponibles du mois (stations complètes + stations à mois incomplets), et résidus `observed - fitted` pour les stations complètes d'ajustement ;
+  - `model_parameters_YYYY_MM.json` : versions R/`fields`, paramètres TPS, $\lambda$, EDF, score GCV, table de bordure `warningTable`, avertissements R, écart `fit` vs `predict`, temps de calcul ;
+  - `summary_statistics_YYYY_MM.json` : statistiques agrégées anonymes de la grille (brut et non négatif, percentiles, pixels négatifs), métriques d'ajustement *in-sample* (total, physiques, ERA5) et résumé des prédictions aux sites incomplets.
+- **`data/generated/em_ensemble_v1/figures/monthly_background_YYYY_MM/` :**
+  - `F01_observed_monthly_precipitation_YYYY_MM.png` (300 dpi) ;
+  - `F02_tps_monthly_precipitation_background_YYYY_MM.png` (300 dpi) ;
+  - `F03_observed_and_interpolated_monthly_precipitation_YYYY_MM.png` (300 dpi) ;
+  - `F04_observed_vs_fitted_monthly_precipitation_YYYY_MM.png` (300 dpi) ;
+  - `F05_spatial_distribution_tps_residuals_YYYY_MM.png` (300 dpi) ;
+  - `EM_ENS_V1_monthly_tps_diagnostics_YYYY_MM.pdf` (PDF regroupant `F01`–`F05`).
+
+---
+
+## 7. Commandes de reproduction
 
 ```bash
-# 1. Suite complète de tests synthétiques (grid + prepare_data + monthly_totals)
+# 1. Suite complète de tests automatisés sur données synthétiques
 conda run -n gridded_dataset python -m unittest discover \
     -s scripts/training/em_ensemble/tests -v
 
-# 2. Validation de la grille native 0,1° (et comparaison optionnelle avec eobs.nc)
+# 2. Validation de la grille native 0,1° (comparaison bit-à-bit avec eobs.nc)
 conda run -n gridded_dataset python scripts/training/em_ensemble/grid.py \
     --compare-nc data/generated/interpolation_output/eobs.nc
 
-# 3. Préparation journalière — pilote janvier 2014 (team_cleaned par défaut)
+# 3. Définir la racine du jeu de données corrigé (hors Git)
 export EM_TEAM_DATA_ROOT="/path/to/corrected_dataset_project_root"
+
+# 4. Préparation journalière et cumuls mensuels — pilote janvier 2014
 conda run -n gridded_dataset python scripts/training/em_ensemble/prepare_data.py \
     --year 2014 --month 1 \
     --highlight-dates 2014-01-12 2014-01-17 2014-01-18 2014-01-27
 
-# 4. Cumuls mensuels pour le fond TPS — pilote janvier 2014 (complétude 100 % par défaut)
 conda run -n gridded_dataset python scripts/training/em_ensemble/monthly_totals.py \
     --year 2014 --month 1
 
-# 5. Surcharge optionnelle du seuil de complétude pour étude de sensibilité
-conda run -n gridded_dataset python scripts/training/em_ensemble/monthly_totals.py \
-    --year 2014 --month 1 --min-completeness-pct 80.0
+# 5. Ajustement du background mensuel TPS (R fields::Tps via R-bundle-CRAN/2024.11-foss-2024a)
+conda run -n gridded_dataset python scripts/training/em_ensemble/background.py \
+    --year 2014 --month 1
+
+# 6. Génération des figures diagnostiques F01–F05 (PNG 300 dpi + PDF regroupé)
+conda run -n gridded_dataset python scripts/training/em_ensemble/plot_background.py \
+    --year 2014 --month 1
 ```
+
+---
+
+## 8. Protocole de validation du pilote (`2014-01`)
+
+1. **Intégrité des entrées :** vérifier l'absence de doublons, la conservation des `10` points ERA5 (`A`–`J`), l'exclusion des stations de validation indépendante, la sélection exclusive des `204` station-mois complets (`194` physiques + `10` ERA5) pour l'ajustement TPS, et la préservation intégrale des observations journalières (y compris celles des `5` stations à mois incomplets).
+2. **Stabilité numérique de la GCV :** contrôler que $\lambda$ est un optimum intérieur (`boundary_optimum = false`, `refine = true`), sans avertissement numérique R, avec un nombre effectif de degrés de liberté $\operatorname{EDF}$ physiquement cohérent ($n_t < \operatorname{EDF} < n$) et une cohérence exacte entre `fit$fitted.values` et `predict(fit, x)`.
+3. **Cohérence spatiale et gestion des valeurs négatives :** vérifier la bijection `(lat, lon)` sur les `161 × 171 = 27 531` pixels, quantifier séparément les pixels négatifs bruts sur la grille rectangulaire complète et à l'intérieur du Maroc, et vérifier l'absence de valeurs non finies aux `209` sites évalués (complets + incomplets).
+4. **Distinction stricte ajustement vs validation indépendante :** les métriques calculées sur les `204` stations complètes (`RMSE`, `MAE`, biais, corrélation $r$, $R^2$ et figures `F04`–`F05`) constituent exclusivement des **diagnostics d'ajustement *in-sample*** (qui reflètent le degré de lissage imposé par la GCV à `cost = 1.1` et l'absence de covariable d'altitude), et **non** une validation indépendante. L'évaluation hors échantillon est réservée aux `10` stations de validation maintenues strictement exclues de toute étape d'ajustement.
+5. **Inspection visuelle (`F01`–`F05`) :** inspecter le PDF regroupé afin de valider la cohérence spatiale du fond mensuel (gradient Nord–Sud, rôle stabilisateur des points ERA5 au Sud, structure spatiale des résidus en zones montagneuses) avant d'engager les étapes suivantes (occurrence, anomalies journalières GAM, simulations conditionnelles).
